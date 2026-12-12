@@ -53,4 +53,21 @@ class LayerMathTest {
         assertFalse(LayerMath.isWalkable(8));
         assertFalse(LayerMath.isWalkable(16));
     }
+
+    @Test
+    void vanillaSnowLayersScaleByTwo() {
+        assertEquals(2, LayerMath.fromVanillaSnowLayers(1));
+        assertEquals(16, LayerMath.fromVanillaSnowLayers(8));
+        for (int vanilla = 1; vanilla <= 8; vanilla++) {
+            assertEquals(vanilla * 2, LayerMath.fromVanillaSnowLayers(vanilla));
+        }
+    }
+
+    @Test
+    void vanillaSnowLayersRejectsOutOfRangeInput() {
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
+                () -> LayerMath.fromVanillaSnowLayers(0));
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
+                () -> LayerMath.fromVanillaSnowLayers(9));
+    }
 }

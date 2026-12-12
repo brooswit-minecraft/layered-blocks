@@ -37,4 +37,24 @@ public final class LayerMath {
     public static boolean isWalkable(int layers) {
         return layers < 8;
     }
+
+    /** Vanilla {@code SnowLayerBlock}'s own {@code LAYERS} property range (1-8 eighths of a block). */
+    public static final int MIN_VANILLA_SNOW_LAYERS = 1;
+    public static final int MAX_VANILLA_SNOW_LAYERS = 8;
+
+    /**
+     * MINECRAFT-635: vanilla thin snow (1-8 eighths) maps onto this block's 1-16 sixteenths at a
+     * flat 2x, so e.g. vanilla's single-layer snow (one eighth) becomes this block's 2/16 --
+     * exactly the same physical height, just expressed in this block's finer unit. This is
+     * deliberately NOT {@link #floorLayerCount}/{@link LayeredBlock#withFloorLayerDelta} on
+     * {@link LayeredBlock} -- those treat an ordinary full base block as already occupying all 16
+     * layers, which is wrong for thin snow; this conversion is the caller's own explicit
+     * classification of a thin partial material instead.
+     */
+    public static int fromVanillaSnowLayers(int vanillaLayers) {
+        if (vanillaLayers < MIN_VANILLA_SNOW_LAYERS || vanillaLayers > MAX_VANILLA_SNOW_LAYERS) {
+            throw new IllegalArgumentException("vanilla snow layers out of range: " + vanillaLayers);
+        }
+        return vanillaLayers * 2;
+    }
 }

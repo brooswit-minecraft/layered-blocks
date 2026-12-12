@@ -25,7 +25,7 @@ class RuntimeEvidenceError(ValueError):
     """The GameTest log cannot prove a complete, non-trivial run."""
 
 
-EXPECTED_REQUIRED_TEST_COUNT = 6  # MINECRAFT-633 added the new-materials sampler.
+EXPECTED_REQUIRED_TEST_COUNT = 9  # MINECRAFT-635 added the vanilla-snow-conversion suite (3 tests).
 
 
 def verify_runtime_log(log_text):

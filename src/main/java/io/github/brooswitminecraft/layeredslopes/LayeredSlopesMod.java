@@ -245,6 +245,8 @@ public class LayeredSlopesMod {
         // excluded rather than silently wrong.
         NeoForge.EVENT_BUS.addListener(EventPriority.HIGHEST, this::beginServerTick);
         NeoForge.EVENT_BUS.addListener(this::logSlowColdBuildTicks);
+        // MINECRAFT-635: converts pre-existing vanilla thin snow in place as chunks load.
+        NeoForge.EVENT_BUS.register(VanillaSnowConversion.class);
         LOGGER.info("Layered Slopes loaded");
     }
 
