@@ -56,25 +56,25 @@ import net.neoforged.neoforge.event.tick.LevelTickEvent;
  * the same registered material every other layered block uses; this class only ever decides the
  * initial state, never reimplements that behavior.
  *
- * <p><b>Known, intentional behavior differences from vanilla</b> (ticket requirement: document
- * rather than silently change): (1) vanilla {@code SnowLayerBlock} decays via a light-level-gated
- * random tick (melting in bright light); this mod has no light-driven melt mechanic for ANY
- * layered block today (checked: neither {@link LayeredBlock} nor {@link GravityLayeredBlock}
- * overrides {@code randomTick}/{@code isRandomlyTicking}), so a converted snow stack will not
- * melt on its own the way vanilla snow does -- this conversion does not add that mechanic, since
- * doing so is a separate behavior change outside this ticket's scope, not a melt-preservation
- * gap introduced here. (2) Vanilla's single-layer snow is specifically non-colliding for most
- * entities (a documented special case in {@code SnowLayerBlock#getCollisionShape}); {@code
- * LayeredBlock}'s own 2/16 FLOOR shape is a real (if very thin) voxel box with ordinary
- * collision, so a converted single vanilla layer gains a thin solid step it did not have before.
- * Converted snow is still pathfindable exactly like vanilla's threshold ({@link
- * LayerMath#isWalkable}), and still drops correctly (see {@link LayeredBlock#getDrops}, which
- * drops one item per layer, i.e. {@code LAYERED_SNOW_BLOCK} items here -- not vanilla snowballs,
- * since this reuses the existing registered material's own item rather than inventing
- * snow-layer-shaped snowball drops). (3) Atmosphere's flyover accumulation rule targets vanilla
- * {@code Blocks.SNOW} specifically (John's review note); once a cell converts, Atmosphere's own
- * rule will no longer recognize it as snow to accumulate further. Verifying and/or adjusting
- * that interaction is explicitly Atmosphere's own concern, out of scope for this ticket.
+ * <p><b>Behavior preserved vs. intentionally different</b> (ticket requirement: document rather
+ * than silently change). Every converted cell is written with {@link LayeredSnowBlock#MIGRATED}
+ * {@code true} (see {@link LayeredSnowBlock}'s own class doc for the full mechanics and why this
+ * flag exists -- John, comment 58562: migrated thin snow must be physically distinguishable from
+ * a hand-placed/crafted {@code layered_snow_block} stack of the same visible thickness, which
+ * keeps the unmodified {@code LayeredBlock}/{@code GravityLayeredBlock} behavior): (1) collision
+ * lags the visual height by one vanilla layer at every height, exactly like vanilla {@code
+ * SnowLayerBlock} (a converted single layer is fully non-colliding, matching vanilla, not merely
+ * thin); (2) a converted stack melts away in one random tick once block light exceeds vanilla's
+ * own threshold, same as vanilla {@code SnowLayerBlock#randomTick}. Both are real, same-package
+ * overrides on {@link LayeredSnowBlock}, not just documentation. Support/falling reaction and
+ * pathfindability (see {@link LayerMath#isWalkable}) are inherited unchanged from {@link
+ * GravityLayeredBlock} either way. Known, still-intentional differences: (a) drops are {@code
+ * LAYERED_SNOW_BLOCK} items (one per layer, see {@link LayeredBlock#getDrops}), not vanilla
+ * snowballs, since this reuses the existing registered material's own item rather than inventing
+ * snow-layer-shaped snowball drops; (b) Atmosphere's flyover accumulation rule targets vanilla
+ * {@code Blocks.SNOW} specifically (John's review note, comment 58119) -- once a cell converts,
+ * Atmosphere's own rule will no longer recognize it as snow to accumulate further; verifying
+ * and/or adjusting that interaction is explicitly Atmosphere's own concern, out of scope here.
  */
 public final class VanillaSnowConversion {
     private static final Map<ServerLevel, Queue<ChunkPos>> PENDING = new ConcurrentHashMap<>();
@@ -125,7 +125,8 @@ public final class VanillaSnowConversion {
      */
     static void convertChunk(ChunkAccess chunk) {
         BlockState converted = LayeredSlopesMod.LAYERED_SNOW_BLOCK.get().defaultBlockState()
-                .setValue(LayeredBlock.ANCHOR, Anchor.FLOOR);
+                .setValue(LayeredBlock.ANCHOR, Anchor.FLOOR)
+                .setValue(LayeredSnowBlock.MIGRATED, true);
         BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
         ChunkPos chunkPos = chunk.getPos();
         int minX = chunkPos.getMinBlockX();

@@ -57,4 +57,27 @@ public final class LayerMath {
         }
         return vanillaLayers * 2;
     }
+
+    /** Vanilla's own block-light melt threshold (exclusive): {@code SnowLayerBlock#randomTick} only melts above this. */
+    public static final int VANILLA_SNOW_MELT_LIGHT_THRESHOLD = 11;
+
+    /**
+     * MINECRAFT-635 (John, comment 58562): the collision box for migrated thin snow lags its
+     * visual height by exactly one vanilla layer, mirroring {@code SnowLayerBlock#getCollisionShape}
+     * returning {@code SHAPE_BY_LAYER[layers - 1]} against {@code getShape}'s {@code SHAPE_BY_LAYER[layers]}.
+     * Vanilla's unit is one eighth (2 of our sixteenths); scaled to this block's 2x-mapped {@code
+     * LAYERS}, that one-vanilla-layer lag is 2 sixteenths. So vanilla layers 1/4/8 (mapped visual
+     * height 2/8/16) collide as if only 0/6/14 sixteenths tall -- confirmed against John's own
+     * numbers. Clamped at 0, never negative. A plain full base block has no such lag, so this is
+     * only ever applied to migrated thin-snow cells, never other materials or hand-placed layered
+     * snow of the same thickness (see {@link LayeredSnowBlock#MIGRATED}).
+     */
+    public static int snowCollisionHeight(int layers) {
+        return Math.max(0, layers - 2);
+    }
+
+    /** Mirrors {@code SnowLayerBlock#randomTick}'s own strict {@code > 11} block-light melt gate. */
+    public static boolean shouldMeltInLight(int blockLightLevel) {
+        return blockLightLevel > VANILLA_SNOW_MELT_LIGHT_THRESHOLD;
+    }
 }

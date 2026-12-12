@@ -70,4 +70,39 @@ class LayerMathTest {
         org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
                 () -> LayerMath.fromVanillaSnowLayers(9));
     }
+
+    /**
+     * MINECRAFT-635 (John, comment 58562): collision for migrated thin snow must match vanilla
+     * layers 1/4/8 -> mapped visual height 2/8/16, mapped collision height 0/6/14 -- the exact
+     * numbers John confirmed.
+     */
+    @Test
+    void snowCollisionHeightLagsVisualHeightByOneVanillaLayer() {
+        assertEquals(0, LayerMath.snowCollisionHeight(LayerMath.fromVanillaSnowLayers(1)));
+        assertEquals(6, LayerMath.snowCollisionHeight(LayerMath.fromVanillaSnowLayers(4)));
+        assertEquals(14, LayerMath.snowCollisionHeight(LayerMath.fromVanillaSnowLayers(8)));
+    }
+
+    @Test
+    void snowCollisionHeightNeverGoesNegative() {
+        assertEquals(0, LayerMath.snowCollisionHeight(1));
+        assertEquals(0, LayerMath.snowCollisionHeight(2));
+    }
+
+    @Test
+    void snowCollisionHeightMatchesVisualHeightMinusTwoAboveTheFloor() {
+        for (int vanilla = 1; vanilla <= 8; vanilla++) {
+            int mapped = LayerMath.fromVanillaSnowLayers(vanilla);
+            assertEquals(Math.max(0, mapped - 2), LayerMath.snowCollisionHeight(mapped));
+        }
+    }
+
+    /** Mirrors vanilla {@code SnowLayerBlock#randomTick}'s strict {@code > 11} block-light gate. */
+    @Test
+    void meltsOnlyAboveVanillasLightThreshold() {
+        assertFalse(LayerMath.shouldMeltInLight(0));
+        assertFalse(LayerMath.shouldMeltInLight(11));
+        assertTrue(LayerMath.shouldMeltInLight(12));
+        assertTrue(LayerMath.shouldMeltInLight(15));
+    }
 }
