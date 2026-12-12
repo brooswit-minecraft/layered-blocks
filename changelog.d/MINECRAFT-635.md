@@ -21,8 +21,15 @@ bump: minor
   snowballs -- this reuses the existing registered material's own item. Atmosphere's flyover
   snow-accumulation rule targets `minecraft:snow` specifically -- once a cell converts, that rule
   no longer recognizes it; verifying/adjusting that interaction is Atmosphere's own follow-up,
-  out of scope here. Support/falling reaction and pathfindability are unchanged, inherited from
-  the existing `GravityLayeredBlock` mechanic.
+  out of scope here. Pathfindability is unchanged, inherited from the existing
+  `GravityLayeredBlock` mechanic.
+- A migrated cell's support/removal now also matches vanilla exactly (John, comment 58572): it
+  never falls, merges into a stack below, or re-anchors under a ceiling -- it is removed outright,
+  with no drop, the instant it loses support below, same as real vanilla `SnowLayerBlock`. A
+  hand-crafted `layered_snow_block` stack keeps today's existing `GravityLayeredBlock`
+  fall/merge/re-anchor mechanic completely unchanged. (An earlier version of this fix tried to
+  preserve the `migrated` flag through the generic fall path instead -- wrong fix: vanilla thin
+  snow has no falling concept at all to preserve it through.)
 
 ### Fixed
 - Self-review follow-up (comments 58565/58566): conversion previously fired unconditionally on
@@ -44,14 +51,31 @@ bump: minor
   exactly where it left off on a later tick, never re-scanning finished sections or skipping
   unfinished ones.
 
+- John's follow-up (comment 58572): the disposable playtest fixture previously created its
+  "positive" pre-existing-snow test chunk under the candidate build itself, which made that chunk
+  brand-new under this PR's own new-chunk-exclusion attachment and could never actually convert --
+  self-defeating. The fixture now has that chunk created/saved under the last shipped release,
+  with the candidate build swapped in afterward, and keeps the new-chunk negative control as a
+  clearly separate chunk/scenario. State-reading steps now use `/execute if block`/F3 explicitly,
+  and the melt step specifies block light 11 (no melt) vs. 12 (melts), not sunlight.
+- The per-tick scheduler (`SectionScanBudget`) is now the single implementation
+  `VanillaSnowConversion.onLevelTick` actually runs, driven directly by its own no-boot test
+  rather than a separate reimplementation that could drift from production (John, comment 58572:
+  "drive the real scheduler"). A job whose chunk already unloaded before its turn now also costs
+  one budget unit per inspection ("count stale-job inspections too"), so a queue full of stale
+  entries can no longer be drained unboundedly in one tick. A level's own pending/queued-chunk
+  bookkeeping is now cleared on `LevelEvent.Unload`, so a long-running or multi-world server does
+  not accumulate an entry per level that has ever unloaded.
+
 ### Testing
 - Fast no-boot unit tests cover the thickness mapping (`LayerMath.fromVanillaSnowLayers`), the
   collision-lag math (`LayerMath.snowCollisionHeight`) against John's confirmed 1/4/8 -> 0/6/14
   numbers, the melt-light threshold (`LayerMath.shouldMeltInLight`), the new-chunk-exclusion
   decision (`VanillaSnowConversion.isEligibleForMigration`, including the durable "excluded as new,
-  then reloaded non-new" case), and the per-tick budget/resume math
-  (`SectionScanBudget`/`SectionScanBudgetTest`) -- including the exact "queue multiple chunks,
-  first tick yields, later ticks finish" regression John asked for.
+  then reloaded non-new" case), and the per-tick budget/resume scheduler
+  (`SectionScanBudget`/`SectionScanBudgetTest`, the exact shared algorithm `onLevelTick` runs) --
+  including the "queue multiple chunks, first tick yields, later ticks finish" regression and a
+  mixed stale-and-real-job case proving stale inspections are bounded by the budget too.
 - The Minecraft-boot GameTest suite stays at the original 9 required cases (John, comment 58570):
   there is no annotation in this test harness that runs a test while excluding it from
   `runGameTestServer`'s own count (`required = false` and `manualOnly = true` were both tried and

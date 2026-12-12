@@ -17,6 +17,7 @@ import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.neoforge.event.level.ChunkEvent;
+import net.neoforged.neoforge.event.level.LevelEvent;
 import net.neoforged.neoforge.event.tick.LevelTickEvent;
 
 /**
@@ -72,21 +73,27 @@ import net.neoforged.neoforge.event.tick.LevelTickEvent;
  * drain the whole pending queue at once, and must not blindly scan every Y in every section.</b>
  * {@link #onLevelTick} now spends a fixed {@link #SECTIONS_PER_TICK} budget of sections (not
  * chunks -- a single "deep chunk" with an unusually tall build range must not get to monopolize a
- * tick just because it is one chunk) across the whole level's pending queue per firing, using
- * {@link #SectionScanBudget} is{@code SectionScanBudget#runTick}'s exact job-queue algorithm (see
- * that class for the no-boot-tested pure math, and {@code SectionScanBudgetTest} for the "first
- * tick yields, later ticks finish" proof John asked for). A chunk whose scan does not finish
- * within one tick's budget is resumed on a later tick from the NEXT unscanned section -- its
- * {@link ChunkScanJob#nextSectionIndex} is never rewound, so no section is ever scanned twice (the
- * idempotency safety net above still holds if it somehow were). Within a section, {@link
+ * tick just because it is one chunk) across the whole level's pending queue per firing, by
+ * calling {@link SectionScanBudget#runTick} -- the one shared implementation of this algorithm
+ * {@code SectionScanBudgetTest} drives directly with fake jobs (no second, possibly-drifting copy
+ * of the same logic; John, comment 58572: "drive the real scheduler"). A chunk whose scan does
+ * not finish within one tick's budget is resumed on a later tick from the NEXT unscanned section
+ * -- {@link ChunkScanJob#nextSectionIndex} is never rewound, so no section is ever scanned twice
+ * (the idempotency safety net above still holds if it somehow were). Within a section, {@link
  * LevelChunkSection#maybeHas} is used to skip the entire 16x16x16 block scan whenever that
  * section's own palette cannot contain {@code Blocks.SNOW} at all -- a cheap, palette-only check
  * (see that method's own Javadoc), not a full scan, so a snow-free section (most of them, in
  * practice) costs one budget unit instead of 4096 block reads. {@link
  * LayeredSlopesAttachments#VANILLA_SNOW_MIGRATION_PENDING} is written {@code false} for a chunk
- * ONLY once {@link ChunkScanJob#nextSectionIndex} has reached that chunk's own section count --
- * i.e. only after every one of its sections has actually been visited -- never partway through a
- * multi-tick scan, since doing so would permanently skip whatever sections hadn't been reached yet.
+ * (via {@link ChunkScanJob#seal}) ONLY once {@link ChunkScanJob#nextSectionIndex} has reached that
+ * chunk's own section count -- i.e. only after every one of its sections has actually been
+ * visited -- never partway through a multi-tick scan, since doing so would permanently skip
+ * whatever sections hadn't been reached yet. A job whose own chunk has already unloaded before its
+ * turn ({@link ChunkScanJob#isStale}) costs exactly one budget unit too, same as a real scan unit
+ * (John, comment 58572: "count stale-job inspections too") -- a queue full of stale entries can
+ * never be drained unboundedly in one tick just because none of them do real work. {@link
+ * #onLevelUnload} clears a level's own queues when it unloads, so {@link #PENDING}/{@link
+ * #QUEUED} never accumulate an entry for a level that no longer exists.
  *
  * <p>Writes go straight to {@link ChunkAccess#setBlockState}, not {@code Level#setBlock},
  * following {@code NetherFloorOverlayTerrain#writeBlock}'s already-established pattern in this
@@ -107,10 +114,14 @@ import net.neoforged.neoforge.event.tick.LevelTickEvent;
  * lags the visual height by one vanilla layer at every height, exactly like vanilla {@code
  * SnowLayerBlock} (a converted single layer is fully non-colliding, matching vanilla, not merely
  * thin); (2) a converted stack melts away in one random tick once block light exceeds vanilla's
- * own threshold, same as vanilla {@code SnowLayerBlock#randomTick}. Both are real, same-package
- * overrides on {@link LayeredSnowBlock}, not just documentation. Support/falling reaction and
- * pathfindability (see {@link LayerMath#isWalkable}) are inherited unchanged from {@link
- * GravityLayeredBlock} either way. Known, still-intentional differences: (a) drops are {@code
+ * own threshold, same as vanilla {@code SnowLayerBlock#randomTick}; (3) a converted stack that
+ * loses support below is removed outright, with no drop and no falling, matching vanilla {@code
+ * SnowLayerBlock}'s own unsupported-removal behavior exactly -- it never goes through the
+ * generic {@link GravityLayeredBlock} fall/merge/re-anchor mechanic every OTHER layered material
+ * (including hand-crafted {@code layered_snow_block}) still uses (John, comment 58572; see {@link
+ * LayeredSnowBlock}'s own doc). All three are real, same-package overrides on {@link
+ * LayeredSnowBlock}, not just documentation. Pathfindability (see {@link LayerMath#isWalkable})
+ * is inherited unchanged either way. Known, still-intentional differences: (a) drops are {@code
  * LAYERED_SNOW_BLOCK} items (one per layer, see {@link LayeredBlock#getDrops}), not vanilla
  * snowballs, since this reuses the existing registered material's own item rather than inventing
  * snow-layer-shaped snowball drops; (b) Atmosphere's flyover accumulation rule targets vanilla
@@ -157,7 +168,7 @@ public final class VanillaSnowConversion {
         ChunkPos pos = chunk.getPos();
         Set<ChunkPos> queued = QUEUED.computeIfAbsent(level, ignored -> ConcurrentHashMap.newKeySet());
         if (queued.add(pos)) {
-            PENDING.computeIfAbsent(level, ignored -> new ArrayDeque<>()).addLast(new ChunkScanJob(pos));
+            PENDING.computeIfAbsent(level, ignored -> new ArrayDeque<>()).addLast(new ChunkScanJob(level, pos));
         }
     }
 
@@ -172,13 +183,61 @@ public final class VanillaSnowConversion {
         return pending && !isNewChunk;
     }
 
-    /** One level's queued chunk, remembering how far its own section-by-section scan has gotten. */
-    private static final class ChunkScanJob {
+    /**
+     * One level's queued chunk, remembering how far its own section-by-section scan has gotten.
+     * Implements {@link SectionScanBudget#runTick}'s job contract directly with real Minecraft
+     * types, so the production scheduling in {@link #onLevelTick} and the no-boot {@code
+     * SectionScanBudgetTest} drive the exact same shared algorithm (John, comment 58572: "drive
+     * the real scheduler").
+     */
+    private static final class ChunkScanJob implements SectionScanBudget.ResumableJob {
+        final ServerLevel level;
         final ChunkPos pos;
         int nextSectionIndex;
+        private ChunkAccess chunkCache;
 
-        ChunkScanJob(ChunkPos pos) {
+        ChunkScanJob(ServerLevel level, ChunkPos pos) {
+            this.level = level;
             this.pos = pos;
+        }
+
+        /**
+         * level.hasChunk only ever reads this exact position's own already-loaded chunk -- never
+         * a neighbor, and never forces a load. A stale (unloaded-before-its-turn) job is simply
+         * dropped: the attachment is still "pending" (never written), so a real future load of
+         * this same chunk re-queues it from scratch -- nothing is lost, just deferred, the same
+         * durable-retry guarantee the attachment already provides.
+         */
+        @Override
+        public boolean isStale() {
+            return !level.hasChunk(pos.x, pos.z);
+        }
+
+        @Override
+        public void workOneUnit() {
+            if (chunkCache == null) {
+                chunkCache = level.getChunk(pos.x, pos.z);
+            }
+            scanSection(chunkCache, nextSectionIndex);
+            nextSectionIndex++;
+        }
+
+        /**
+         * Only true once every section has actually been visited -- checked only after at least
+         * one {@link #workOneUnit()} call has already resolved {@link #chunkCache}.
+         */
+        @Override
+        public boolean isFinished() {
+            return nextSectionIndex >= chunkCache.getSectionsCount();
+        }
+
+        /**
+         * Durably seals this chunk's migration decision. Called by {@link #onLevelTick} only once
+         * {@link #isFinished()} is true -- sealing any earlier would permanently skip whatever
+         * sections hadn't been reached yet.
+         */
+        void seal() {
+            chunkCache.setData(LayeredSlopesAttachments.VANILLA_SNOW_MIGRATION_PENDING.get(), false);
         }
     }
 
@@ -192,42 +251,29 @@ public final class VanillaSnowConversion {
             return;
         }
         Set<ChunkPos> queued = QUEUED.get(level);
-        int budget = SECTIONS_PER_TICK;
-        while (budget > 0 && !jobs.isEmpty()) {
-            ChunkScanJob job = jobs.peekFirst();
-            // level.hasChunk/getChunk only ever reads this exact position's own already-loaded
-            // chunk -- never a neighbor, and never forces a load.
-            if (!level.hasChunk(job.pos.x, job.pos.z)) {
-                // The chunk unloaded before its turn came up. Drop the job rather than spin on it
-                // forever; the attachment is still "pending" (never written), so a real future
-                // load of this same chunk re-queues it from scratch -- nothing is lost, just
-                // deferred, same durable-retry guarantee the attachment already provides.
-                jobs.pollFirst();
-                if (queued != null) {
-                    queued.remove(job.pos);
-                }
-                continue;
+        SectionScanBudget.runTick(jobs, SECTIONS_PER_TICK, job -> {
+            if (queued != null) {
+                queued.remove(job.pos);
             }
-            ChunkAccess chunk = level.getChunk(job.pos.x, job.pos.z);
-            int sectionsCount = chunk.getSectionsCount();
-            while (job.nextSectionIndex < sectionsCount && budget > 0) {
-                scanSection(chunk, job.nextSectionIndex);
-                job.nextSectionIndex++;
-                budget--;
+            if (job.isFinished()) {
+                job.seal();
             }
-            if (job.nextSectionIndex >= sectionsCount) {
-                // Every section of this chunk has now actually been visited -- only now is it
-                // safe to durably seal the decision; sealing any earlier would permanently skip
-                // whatever sections hadn't been reached yet.
-                jobs.pollFirst();
-                if (queued != null) {
-                    queued.remove(job.pos);
-                }
-                chunk.setData(LayeredSlopesAttachments.VANILLA_SNOW_MIGRATION_PENDING.get(), false);
-            }
-            // Otherwise the budget ran out mid-chunk: `job` is still at the front of `jobs`
-            // (never polled), with `nextSectionIndex` pointing at the first section not yet
-            // visited -- the next LevelTickEvent.Post resumes exactly there.
+            // Otherwise this job was dropped for being stale (its chunk unloaded before its turn)
+            // -- nothing to seal; the attachment is still "pending", so a real future load
+            // re-queues it from scratch.
+        });
+    }
+
+    /**
+     * MINECRAFT-635 (John, comment 58572): {@link #PENDING}/{@link #QUEUED} are keyed by {@link
+     * ServerLevel} and otherwise never cleaned up -- without this, a long-running or multi-world
+     * server would accumulate one stale map entry per level that has ever unloaded, forever.
+     */
+    @SubscribeEvent
+    public static void onLevelUnload(LevelEvent.Unload event) {
+        if (event.getLevel() instanceof ServerLevel level) {
+            PENDING.remove(level);
+            QUEUED.remove(level);
         }
     }
 

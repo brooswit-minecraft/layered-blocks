@@ -55,12 +55,34 @@ import io.github.brooswitminecraft.layeredslopes.slanted.SlantedSlopesConfig;
  *       random-ticked, let alone melted.</li>
  * </ul>
  *
- * <p>Both overrides fall back to the unmodified {@link GravityLayeredBlock}/{@link LayeredBlock}
- * behavior whenever {@code MIGRATED} is {@code false}, the anchor is {@link Anchor#CEILING}
- * (migrated vanilla thin snow is never ceiling-anchored -- {@code SnowLayerBlock} has no such
- * concept, and {@code GravityLayeredBlock}'s own re-anchoring path is explicitly out of scope
- * here), or {@link SlantedSlopesConfig#isEnabled()} (fine-tuning the slanted-ramp collision grid
- * for this one material is "checked separately" per the ticket, not this class's job).
+ * <p>The collision/melt overrides fall back to the unmodified {@link GravityLayeredBlock}/{@link
+ * LayeredBlock} behavior whenever {@code MIGRATED} is {@code false}, or {@link
+ * SlantedSlopesConfig#isEnabled()} (fine-tuning the slanted-ramp collision grid for this one
+ * material is "checked separately" per the ticket, not this class's job).
+ *
+ * <p><b>Support/removal (John, comment 58572): a migrated cell never falls, merges, or
+ * re-anchors under a ceiling -- it just breaks, exactly like vanilla.</b> An earlier version of
+ * this class relied on the inherited {@link GravityLayeredBlock#tick} (settle/fall) mechanic
+ * unconditionally, which has two problems for a migrated cell: (1) its {@code fall} path rebuilds
+ * the landed/overflow state from {@code defaultBlockState()}, which silently resets {@code
+ * MIGRATED} to {@code false} -- a converted stack that ever loses support would quietly start
+ * behaving like hand-crafted snow afterward; (2) more fundamentally, real vanilla {@code
+ * SnowLayerBlock} has no falling/merging/re-anchoring concept at all to begin with -- its own
+ * {@code updateShape} just replaces an unsupported layer with {@code Blocks.AIR} directly (no
+ * drop: the AIR state is returned straight from {@code updateShape}, {@code dropResources} is
+ * never called on that path -- confirmed against the real decompiled source; only {@code
+ * randomTick}'s melt path there ever drops anything). So preserving {@code MIGRATED} through the
+ * existing fall mechanic would have been the wrong fix even without the reset bug: a migrated
+ * cell needs its OWN support rule, not a patched-up version of the generic one. {@link #tick}
+ * below implements that: for {@code MIGRATED == true} it checks only whether the cell directly
+ * below is non-air (same check {@code GravityLayeredBlock#settle} already uses) and removes the
+ * block outright, with no drop, the moment that is false; for {@code MIGRATED == false} it
+ * defers to {@code super.tick}, so a hand-crafted {@code layered_snow_block} stack keeps today's
+ * existing fall/merge/re-anchor behavior completely unchanged -- this distinction is intentionally
+ * narrower than the generic mechanic every OTHER layered material (including crafted snow) still
+ * gets. {@code GravityLayeredBlock#updateShape} (not overridden here) is what schedules this
+ * tick on a support-relevant (UP/DOWN) neighbor change, so this override fires at exactly the
+ * same trigger the generic mechanic already used.
  */
 public class LayeredSnowBlock extends GravityLayeredBlock {
     public static final MapCodec<LayeredSnowBlock> CODEC = simpleCodec(LayeredSnowBlock::new);
@@ -110,5 +132,26 @@ public class LayeredSnowBlock extends GravityLayeredBlock {
     protected void createBlockStateDefinition(StateDefinition.Builder<Block, BlockState> builder) {
         super.createBlockStateDefinition(builder);
         builder.add(MIGRATED);
+    }
+
+    /**
+     * See this class's own doc for why a migrated cell gets this instead of the inherited
+     * {@code GravityLayeredBlock} fall/re-anchor mechanic: vanilla thin snow just breaks when
+     * unsupported, it never falls, merges, or hangs from a ceiling.
+     */
+    @Override
+    protected void tick(BlockState state, ServerLevel level, BlockPos pos, RandomSource random) {
+        if (!state.getValue(MIGRATED)) {
+            super.tick(state, level, pos, random);
+            return;
+        }
+        BlockState current = level.getBlockState(pos);
+        if (!current.is(this) || !current.getValue(MIGRATED)) {
+            return;
+        }
+        boolean supportedBelow = !level.getBlockState(pos.below()).isAir();
+        if (!supportedBelow) {
+            level.removeBlock(pos, false);
+        }
     }
 }
