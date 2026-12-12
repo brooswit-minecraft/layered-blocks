@@ -33,6 +33,41 @@ public final class VanillaSnowConversionGameTests {
     }
 
     /**
+     * A GameTest's own structure template chunk already goes through a REAL {@code
+     * ChunkEvent.Load} as part of the GameTestServer's own bootstrap (pasting/preparing the test
+     * structure), before a test body gets to post its own synthetic event -- which, under the
+     * new durable attachment, may have already sealed this chunk's migration decision one way or
+     * the other. Tests that want to deliberately exercise a specific {@code onChunkLoad} scenario
+     * via a synthetic {@code ChunkEvent.Load} must first force the attachment back to "pending",
+     * or they'd be testing against whatever the harness's own unrelated bootstrap load already
+     * decided, not the scenario the test actually names.
+     */
+    private static void resetMigrationPending(ChunkAccess chunk) {
+        chunk.setData(LayeredSlopesAttachments.VANILLA_SNOW_MIGRATION_PENDING.get(), true);
+    }
+
+    /**
+     * A GameTest structure's absolute placement in the test world isn't chunk-aligned to its own
+     * relative coordinates -- several positions that look close together in template-relative
+     * terms (e.g. x=1, x=2, x=3) can land in two DIFFERENT real chunks depending on where this
+     * test's structure happens to be placed this run. Fires a real, reset {@code ChunkEvent.Load}
+     * (isNewChunk=false) for every DISTINCT chunk any of the given positions actually falls in,
+     * then drains the deferred conversion queue once -- so a test that sprinkles snow across a
+     * structure converts correctly regardless of where the harness placed it.
+     */
+    private static void loadAllChunksPendingFor(ServerLevel level, BlockPos... positions) {
+        java.util.Set<ChunkPos> seen = new java.util.HashSet<>();
+        for (BlockPos pos : positions) {
+            ChunkAccess chunk = level.getChunk(pos);
+            if (seen.add(chunk.getPos())) {
+                resetMigrationPending(chunk);
+                NeoForge.EVENT_BUS.post(new ChunkEvent.Load(chunk, false));
+            }
+        }
+        NeoForge.EVENT_BUS.post(new LevelTickEvent.Post(() -> true, level));
+    }
+
+    /**
      * Exercises the real production entry points ({@link VanillaSnowConversion#onChunkLoad}/
      * {@link VanillaSnowConversion#onLevelTick}, posted exactly as NeoForge would), not just the
      * inner scan directly, to prove the whole wire-up actually converts a loading chunk. Three
@@ -62,9 +97,7 @@ public final class VanillaSnowConversionGameTests {
         helper.setBlock(fullSnow, Blocks.SNOW_BLOCK.defaultBlockState());
         helper.setBlock(plainDirt, Blocks.DIRT.defaultBlockState());
 
-        ChunkAccess chunk = level.getChunk(helper.absolutePos(thinOne));
-        NeoForge.EVENT_BUS.post(new ChunkEvent.Load(chunk, false));
-        NeoForge.EVENT_BUS.post(new LevelTickEvent.Post(() -> true, level));
+        loadAllChunksPendingFor(level, helper.absolutePos(thinOne), helper.absolutePos(thinFour), helper.absolutePos(thinEight));
 
         assertMapped(helper, thinOne, 2);
         assertMapped(helper, thinFour, 8);
@@ -114,6 +147,10 @@ public final class VanillaSnowConversionGameTests {
         helper.assertTrue(afterSecondDirectCall == afterFirst,
                 "a second direct conversion of an already-converted cell must be a pure no-op, got " + afterSecondDirectCall);
 
+        // Force the attachment back to "pending" so this really exercises the full onChunkLoad ->
+        // onLevelTick pipeline re-scanning an already-converted chunk, rather than being skipped
+        // for the unrelated reason that the harness's own bootstrap load already sealed it.
+        resetMigrationPending(chunk);
         NeoForge.EVENT_BUS.post(new ChunkEvent.Load(chunk, false));
         NeoForge.EVENT_BUS.post(new LevelTickEvent.Post(() -> true, level));
         BlockState afterSecondRealLoad = helper.getBlockState(pos);
@@ -153,6 +190,66 @@ public final class VanillaSnowConversionGameTests {
         BlockState outsideResult = level.getBlockState(outsidePos);
         helper.assertTrue(outsideResult.is(Blocks.SNOW),
                 "snow belonging to a different chunk must never be touched by this chunk's own conversion, got " + outsideResult);
+
+        helper.succeed();
+    }
+
+    /**
+     * Self-review follow-up (comments 58565/58566): a chunk reported as new by its very first
+     * {@code ChunkEvent.Load} (i.e. just generated under this mod's watch, matching real vanilla
+     * worldgen snow or any post-install weather accumulation) must never have its vanilla snow
+     * converted, even though the conversion pipeline otherwise runs the same deferred
+     * load-to-tick cycle as the pre-existing-chunk case.
+     */
+    @GameTest(template = "flat_platform")
+    public static void newlyGeneratedChunksSnowIsNeverConverted(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        BlockPos pos = new BlockPos(1, 1, 1);
+        helper.setBlock(pos.below(), Blocks.STONE.defaultBlockState());
+        helper.setBlock(pos, vanillaSnow(3));
+
+        ChunkAccess chunk = level.getChunk(helper.absolutePos(pos));
+        resetMigrationPending(chunk);
+        NeoForge.EVENT_BUS.post(new ChunkEvent.Load(chunk, true));
+        NeoForge.EVENT_BUS.post(new LevelTickEvent.Post(() -> true, level));
+
+        BlockState result = helper.getBlockState(pos);
+        helper.assertTrue(result.is(Blocks.SNOW) && result.getValue(SnowLayerBlock.LAYERS) == 3,
+                "a chunk's own first (isNewChunk=true) load must leave its vanilla snow completely untouched, got " + result);
+
+        helper.succeed();
+    }
+
+    /**
+     * Self-review follow-up (comments 58565/58566): the exclusion above must be DURABLE, not
+     * merely a one-time skip keyed off the one-shot {@code isNewChunk()} flag. This reproduces
+     * exactly the scenario the finding warned about: a chunk is new on its first load (excluded,
+     * decision recorded), then accumulates vanilla snow afterward (standing in for later weather
+     * accumulation), then reloads -- on that SECOND load {@code isNewChunk()} is {@code false},
+     * indistinguishable from a genuinely pre-existing chunk unless the first load's decision was
+     * durably remembered. Snow present on this later, non-new reload must still be left alone.
+     */
+    @GameTest(template = "flat_platform")
+    public static void chunkExcludedAsNewStaysExcludedOnALaterNonNewReload(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        BlockPos pos = new BlockPos(1, 1, 1);
+        helper.setBlock(pos.below(), Blocks.STONE.defaultBlockState());
+
+        ChunkAccess chunk = level.getChunk(helper.absolutePos(pos));
+        resetMigrationPending(chunk);
+        // First-ever load: no snow yet, but this is what durably records the exclusion decision.
+        NeoForge.EVENT_BUS.post(new ChunkEvent.Load(chunk, true));
+        NeoForge.EVENT_BUS.post(new LevelTickEvent.Post(() -> true, level));
+
+        // Snow appears afterward (standing in for post-install weather accumulation), then the
+        // chunk reloads -- a real second load always reports isNewChunk=false.
+        helper.setBlock(pos, vanillaSnow(6));
+        NeoForge.EVENT_BUS.post(new ChunkEvent.Load(chunk, false));
+        NeoForge.EVENT_BUS.post(new LevelTickEvent.Post(() -> true, level));
+
+        BlockState result = helper.getBlockState(pos);
+        helper.assertTrue(result.is(Blocks.SNOW) && result.getValue(SnowLayerBlock.LAYERS) == 6,
+                "a chunk excluded as new on its first load must stay excluded forever, even on a later non-new reload; got " + result);
 
         helper.succeed();
     }

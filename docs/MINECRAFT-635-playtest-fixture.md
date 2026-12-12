@@ -56,7 +56,21 @@ for. Optional Slanted compatibility is explicitly checked separately, not part o
     migrated-vs-crafted distinction the ticket requires: only snow that actually came from
     converting real vanilla thin snow should melt in light.
 
-## 4. Report back
+## 4. New-chunk / future-snowfall exclusion check (self-review 58565/58566)
+
+11. With the mod already installed and running, walk far enough into unexplored terrain (a snowy
+    biome, if the world seed/settings allow one) to force genuinely NEW chunk generation --
+    chunks that did not exist on disk before this session. If vanilla worldgen naturally places
+    any `minecraft:snow` layers there, confirm they are **not** converted on that first load.
+12. `/save-all`, quit to title, and re-open the world so that same chunk reloads (now reported as
+    a non-new load). Confirm that snow is STILL not converted -- this is the durable
+    exclusion the fix adds: a chunk excluded as new must stay excluded on every later reload, not
+    just its first one.
+13. Optionally, if Atmosphere's weather is running, let it accumulate fresh vanilla snow on that
+    same chunk, then reload again -- confirm that snow is also left alone. This is the "future
+    snowfall stays out of this task" guarantee the ticket and John (comment 58562) call for.
+
+## 5. Report back
 
 Record, per step: pass/fail, the exact coordinates/column used, and (for the melt check) how long
 melting took and the exact item drop observed. Flag anything that doesn't match this fixture's

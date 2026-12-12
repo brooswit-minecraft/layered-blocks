@@ -24,11 +24,27 @@ bump: minor
   out of scope here. Support/falling reaction and pathfindability are unchanged, inherited from
   the existing `GravityLayeredBlock` mechanic.
 
+### Fixed
+- Self-review follow-up (comments 58565/58566): conversion previously fired unconditionally on
+  every `ChunkEvent.Load`, which also converted a brand-new chunk's own worldgen snow
+  (MINECRAFT-381's territory) and any vanilla snow accumulated after installation, once that
+  chunk's next load came around -- exceeding the "existing saved snow only" scope. A chunk's
+  migration eligibility is now decided exactly once, durably (a new
+  `vanilla_snow_migration_pending` chunk attachment, surviving save/reload/restart): a chunk that
+  is new the first time this handler observes it is permanently excluded, everything it
+  accumulates afterward included; a chunk that already existed is converted once and then also
+  permanently sealed. This GameTest-extending fix was required because the property (durable
+  exclusion across a real `ChunkEvent.Load`/attachment round trip) is not expressible no-boot.
+
 ### Testing
 - Fast no-boot unit tests cover the thickness mapping (`LayerMath.fromVanillaSnowLayers`), the
   collision-lag math (`LayerMath.snowCollisionHeight`) against John's confirmed 1/4/8 -> 0/6/14
-  numbers, and the melt-light threshold (`LayerMath.shouldMeltInLight`).
-- The existing 9-test Minecraft-boot GameTest suite (exclusion, repeat-safety, bounded
-  processing) is left exactly as the prior round landed it -- this round deliberately does not
-  extend the boot suite; see `docs/MINECRAFT-635-playtest-fixture.md` for the disposable
-  save/reopen fixture Tayne can use for in-game collision/melt/persistence verification instead.
+  numbers, the melt-light threshold (`LayerMath.shouldMeltInLight`), and the new-chunk-exclusion
+  decision (`VanillaSnowConversion.isEligibleForMigration`).
+- The Minecraft-boot GameTest suite grew from 9 to 11 this round specifically for the
+  new-chunk-exclusion fix above (exclusion on first load, and durable exclusion across a later
+  non-new reload) -- the prior round's collision/melt behavior deliberately stayed no-boot-only,
+  per John's instruction, and that choice is unchanged; this is a different, newly surfaced
+  correctness property that a boot test is the only way to actually prove. See
+  `docs/MINECRAFT-635-playtest-fixture.md` for the disposable save/reopen fixture Tayne can use
+  for in-game collision/melt/persistence verification.

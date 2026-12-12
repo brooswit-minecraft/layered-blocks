@@ -38,13 +38,33 @@ import net.neoforged.neoforge.event.tick.LevelTickEvent;
  * NetherFloorGlowstoneHandler}/{@code NetherFloorBedrockFloorHandler} defer their own
  * load-triggered work: NeoForge's own {@code ChunkEvent.Load} Javadoc warns the backing chunk
  * may not yet be promoted to {@code ChunkStatus.FULL} when that event fires, and mutating it
- * immediately risks a chunk-loading deadlock. Unlike those handlers, this needs no durable
- * per-chunk attachment: converting only ever removes {@code Blocks.SNOW} states, and a converted
- * cell is never {@code Blocks.SNOW} again, so re-queuing the same chunk position on a second load
- * -- or even losing the in-memory queue entirely across a server restart -- is harmless; the next
- * real load simply finds nothing left to convert there. Running this twice on the same already-
- * converted chunk is therefore always a no-op, which is also this class's repeat-safety
- * guarantee (see {@code VanillaSnowConversionGameTests} for the runtime proof).
+ * immediately risks a chunk-loading deadlock.
+ *
+ * <p><b>Self-review follow-up (comments 58565/58566): this now runs its real scan AT MOST ONCE,
+ * EVER, per chunk</b> -- not merely "safe to run twice". The original version converted every
+ * {@code Blocks.SNOW} in every loading chunk unconditionally, which also swept up a brand-new
+ * chunk's own worldgen snow (MINECRAFT-381's territory, not this ticket's) and any vanilla snow
+ * that fell later via weather, once that chunk's next load came around -- exactly the "future
+ * snowfall" the ticket and John (comment 58562) say to keep out of this task. {@code
+ * ChunkEvent.Load#isNewChunk()} alone can't fix this: it is only ever true the one time a chunk
+ * is first generated, so a chunk correctly excluded on that first load would, with no durable
+ * memory of that decision, read as an ordinary pre-existing chunk on every later load and start
+ * picking up whatever snow it had accumulated since -- the same durability problem Nether
+ * Depths' own {@code ModAttachments} class documents hitting (comment 57332) and fixing with a
+ * real per-chunk attachment instead of a one-shot in-memory flag. {@link
+ * LayeredSlopesAttachments#VANILLA_SNOW_MIGRATION_PENDING} is that attachment here: a one-time
+ * decision, made the first time this handler ever observes a given chunk, durably recorded
+ * (survives save/reload/restart) so it is never silently re-decided or dropped -- see that
+ * class's own doc for why its default polarity is deliberately the OPPOSITE of every Nether
+ * Depths attachment. Once a chunk's decision is {@code false} ("not pending" = already decided,
+ * either way), neither this chunk's own worldgen snow nor anything that falls on it later is
+ * EVER scanned again.
+ *
+ * <p>The old idempotency reasoning (a converted cell is no longer {@code Blocks.SNOW}, so
+ * re-scanning an already-converted chunk is harmless) still holds, but only as a secondary safety
+ * net now -- for example if the attachment write and the real conversion were ever somehow to
+ * fall out of sync. It is no longer the ONLY thing preventing this class from touching
+ * future/worldgen snow; the attachment is.
  *
  * <p>Writes go straight to {@link ChunkAccess#setBlockState}, not {@code Level#setBlock},
  * following {@code NetherFloorOverlayTerrain#writeBlock}'s already-established pattern in this
@@ -87,11 +107,33 @@ public final class VanillaSnowConversion {
         if (!(event.getLevel() instanceof ServerLevel level)) {
             return;
         }
-        ChunkPos pos = event.getChunk().getPos();
+        ChunkAccess chunk = event.getChunk();
+        boolean pending = chunk.getData(LayeredSlopesAttachments.VANILLA_SNOW_MIGRATION_PENDING.get());
+        if (!isEligibleForMigration(pending, event.isNewChunk())) {
+            if (pending) {
+                // A brand-new chunk under this mod's watch: permanently excluded, decided right
+                // now, synchronously -- this is metadata, not a block mutation, so it carries
+                // none of the ChunkStatus.FULL risk the deferred scan below guards against.
+                chunk.setData(LayeredSlopesAttachments.VANILLA_SNOW_MIGRATION_PENDING.get(), false);
+            }
+            return;
+        }
+        ChunkPos pos = chunk.getPos();
         Set<ChunkPos> queued = QUEUED.computeIfAbsent(level, ignored -> ConcurrentHashMap.newKeySet());
         if (queued.add(pos)) {
             PENDING.computeIfAbsent(level, ignored -> new ConcurrentLinkedQueue<>()).add(pos);
         }
+    }
+
+    /**
+     * Pure decision, no-boot testable (see {@code VanillaSnowConversionTest}): a chunk is queued
+     * for the real conversion scan only while its durable decision is still pending AND this
+     * particular load is not the chunk's first-ever generation. {@code pending == false} means
+     * "already decided, forever" regardless of {@code isNewChunk} -- a chunk already excluded or
+     * already converted is never revisited.
+     */
+    static boolean isEligibleForMigration(boolean pending, boolean isNewChunk) {
+        return pending && !isNewChunk;
     }
 
     @SubscribeEvent
@@ -112,7 +154,13 @@ public final class VanillaSnowConversion {
             // level.hasChunk/getChunk only ever reads this exact position's own already-loaded
             // chunk -- never a neighbor, and never forces a load.
             if (level.hasChunk(pos.x, pos.z)) {
-                convertChunk(level.getChunk(pos.x, pos.z));
+                ChunkAccess chunk = level.getChunk(pos.x, pos.z);
+                convertChunk(chunk);
+                // Only now, after the real scan has actually run, is this chunk's decision
+                // durably sealed -- if the server crashed or the chunk unloaded between queueing
+                // and this exact line, the attachment is still true next time, and it is
+                // correctly retried rather than silently skipped forever.
+                chunk.setData(LayeredSlopesAttachments.VANILLA_SNOW_MIGRATION_PENDING.get(), false);
             }
         }
     }
