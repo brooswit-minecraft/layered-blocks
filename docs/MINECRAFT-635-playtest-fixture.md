@@ -113,7 +113,34 @@ Only the negative-control chunk (step 3 below) is deliberately generated under t
     `minecraft:air`, and that the hand-crafted stack landed/re-anchored exactly where the existing
     (pre-MINECRAFT-635) gravity mechanic would have put it.
 
-## 6. Report back
+## 6. Tagged-invalid-support check (migrated vs. crafted, on `minecraft:ice`)
+
+**Why this is here and not an automated test (self-review 58578, then 58581/58582):** migrated
+snow's support rule rejects some solid, non-air blocks outright -- `minecraft:ice`,
+`minecraft:packed_ice`, and `minecraft:barrier` (tagged `minecraft:snow_layer_cannot_survive_on`),
+matching real vanilla `SnowLayerBlock#canSurvive`. A GameTest for this was tried and reverted: it
+added a 10th required test, which conflicts with John's explicit "no new boot gate" instruction
+(58570, 58572) -- and this harness has no annotation that lets a test run without counting toward
+that gate. So this specific check is manual, here, instead.
+
+20. In the positive world, place a block of `minecraft:ice`, and on top of it place a **migrated**
+    (converted) snow stack (or just reuse one of the already-converted columns from section 2 if
+    you first relocate it onto ice -- either way, confirm with `/execute if block` that the block
+    directly below the stack really is `minecraft:ice` before proceeding).
+21. Trigger the support check (e.g. place and remove an adjacent block to force a neighbor update,
+    or simply wait a tick after placing) and confirm with `/execute if block` that the migrated
+    stack's position now reports `minecraft:air` -- it must break outright, exactly like placing
+    real vanilla `minecraft:snow` on ice would, even though ice is a solid, non-air block.
+22. Repeat with a **hand-crafted** `layered_snow_block` stack (same layer count) on its own block
+    of ice instead: it must NOT break -- ice is non-air, and crafted snow's existing
+    `GravityLayeredBlock` support rule (unchanged by this ticket) only cares about air vs. non-air,
+    so it stays resting exactly as it already did before this PR.
+23. Optionally repeat step 20 with `minecraft:honey_block` (tagged
+    `minecraft:snow_layer_can_survive_on`) instead of ice under a migrated stack, to confirm the
+    OTHER side of the predicate: honey block is not face-full, but migrated snow must still
+    survive on it, matching vanilla.
+
+## 7. Report back
 
 Record, per step: pass/fail, the exact coordinates/column used, and (for the melt check) how long
 melting took and the exact item drop observed. Flag anything that doesn't match this fixture's

@@ -86,16 +86,18 @@ bump: minor
   stale-and-real-job case), and the non-tag-dependent branches of the migrated support predicate
   (`LayeredSnowBlock.survivesOn`, face-full and no-support cases, via
   `LayeredSnowBlockSupportTest` and this repo's existing no-boot vanilla-registry bootstrap).
-- The Minecraft-boot GameTest suite grew from 9 to **10** required cases this round (self-review,
-  comment 58578): `BlockTags.SNOW_LAYER_CANNOT_SURVIVE_ON`/`SNOW_LAYER_CAN_SURVIVE_ON` are
+- A tenth required GameTest for the tagged-rejection half of the migrated support predicate
+  (migrated snow on `minecraft:ice` must break, matching vanilla) was added, then reverted, in
+  this same round (self-review 58578, then 58581/58582): John's comment 58570/58572 "no new boot
+  gate" instruction is absolute, and this harness has no annotation that lets a test run without
+  counting toward that gate (`required = false`/`manualOnly = true` confirmed, against the real
+  decompiled sources, to exclude a test from neither this dedicated server's count nor its run).
+  The Minecraft-boot GameTest suite therefore stays at **9** required cases, unchanged from before
+  this round. `BlockTags.SNOW_LAYER_CANNOT_SURVIVE_ON`/`SNOW_LAYER_CAN_SURVIVE_ON` are
   data-pack-driven and NOT populated by this repo's no-boot vanilla-registry bootstrap (confirmed
   empirically -- it only runs vanilla's static `Bootstrap.bootStrap()`, not real tag-reload), so
-  the tagged-rejection half of the migrated support predicate (migrated snow on `minecraft:ice`
-  must break) genuinely cannot be proven no-boot; this is a different, newly-surfaced correctness
-  property from the one John's comment 58570 "no new boot gate" instruction addressed (the earlier
-  new-chunk-exclusion GameTests were removed outright rather than kept at `required = false`/
-  `manualOnly = true` -- confirmed against the real decompiled sources that neither annotation
-  actually excludes a test from this dedicated server's own count or run). The real
-  event-wiring/persistence proof, and the migrated-vs-crafted distinction in-game, are left to the
-  one disposable save/reopen playtest. See `docs/MINECRAFT-635-playtest-fixture.md` for that
-  fixture, covering collision/melt/persistence, fresh-chunk exclusion, and the support-pair check.
+  that specific tagged-rejection behavior, the real event-wiring/persistence proof, and the
+  migrated-vs-crafted distinction in-game are all left to the one disposable save/reopen playtest
+  instead. See `docs/MINECRAFT-635-playtest-fixture.md` for that fixture, covering
+  collision/melt/persistence, fresh-chunk exclusion, the migrated-vs-crafted support-pair check,
+  and the new tagged-support (ice/honey block) section.
