@@ -223,12 +223,15 @@ public final class VanillaSnowConversion {
         }
 
         /**
-         * Only true once every section has actually been visited -- checked only after at least
-         * one {@link #workOneUnit()} call has already resolved {@link #chunkCache}.
+         * Only true once every section has actually been visited. {@code onLevelTick}'s removal
+         * callback calls this for EVERY job {@link SectionScanBudget#runTick} removes, stale ones
+         * included -- a stale job never had {@link #workOneUnit()} called, so {@link #chunkCache}
+         * is still {@code null} here; without this explicit check, a chunk that unloads before its
+         * queued turn would NPE the level tick the moment it is dropped as stale.
          */
         @Override
         public boolean isFinished() {
-            return nextSectionIndex >= chunkCache.getSectionsCount();
+            return chunkCache != null && nextSectionIndex >= chunkCache.getSectionsCount();
         }
 
         /**
