@@ -3,7 +3,9 @@ package io.github.brooswitminecraft.layeredslopes;
 import com.mojang.serialization.MapCodec;
 
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.tags.BlockTags;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.LightLayer;
@@ -149,9 +151,45 @@ public class LayeredSnowBlock extends GravityLayeredBlock {
         if (!current.is(this) || !current.getValue(MIGRATED)) {
             return;
         }
-        boolean supportedBelow = !level.getBlockState(pos.below()).isAir();
-        if (!supportedBelow) {
+        if (!survivesOn(level.getBlockState(pos.below()), level, pos.below())) {
             level.removeBlock(pos, false);
         }
+    }
+
+    /**
+     * MINECRAFT-635 (self-review, comment 58578): the exact vanilla {@code
+     * SnowLayerBlock#canSurvive} predicate, not a plain "is it air" check -- that was too
+     * permissive, since vanilla rejects some solid blocks ({@code BlockTags
+     * .SNOW_LAYER_CANNOT_SURVIVE_ON}: ice, packed ice, barrier) outright and accepts some
+     * non-face-full ones ({@code BlockTags.SNOW_LAYER_CAN_SURVIVE_ON}: honey block, soul sand,
+     * mud) regardless of shape. Otherwise it falls back to an upward face-full collision check,
+     * OR the below block being another snow-layer stack at ITS OWN max height -- vanilla needs
+     * that fallback because an 8-layer {@code SnowLayerBlock}'s own collision shape ({@code
+     * SHAPE_BY_LAYER[7]}, 14 of 16) is deliberately not face-full either (see this class's own
+     * collision-lag doc above), so without it a full vanilla snow stack could never support
+     * another layer placed on top of it. A migrated {@link LayeredSnowBlock} at {@link
+     * LayerMath#MAX_LAYERS} has the exact same shape-not-face-full problem ({@link
+     * LayerMath#snowCollisionHeight} of 16 is 14, not 16), so this mirrors that fallback
+     * unconditionally too -- matching vanilla's own {@code blockstate.is(this) &&
+     * blockstate.getValue(LAYERS) == 8}, which doesn't care about any OTHER property of that
+     * other cell either (anchor, or in our case {@code MIGRATED}).
+     *
+     * <p>Package-private, not {@code private}: {@code LayeredSnowBlockSupportTest} drives this
+     * directly with real vanilla {@code BlockState}s (no mod {@code Block} construction needed,
+     * so no-boot-testable via {@code VanillaRegistryBootstrap}) for the face-full/no-support
+     * branches that don't depend on data-pack tag content; see that test's own doc for why the
+     * two {@code BlockTags} branches above still need a real GameTest instead.
+     */
+    static boolean survivesOn(BlockState below, BlockGetter level, BlockPos belowPos) {
+        if (below.is(BlockTags.SNOW_LAYER_CANNOT_SURVIVE_ON)) {
+            return false;
+        }
+        if (below.is(BlockTags.SNOW_LAYER_CAN_SURVIVE_ON)) {
+            return true;
+        }
+        if (Block.isFaceFull(below.getCollisionShape(level, belowPos), Direction.UP)) {
+            return true;
+        }
+        return below.getBlock() instanceof LayeredSnowBlock && below.getValue(LAYERS) == LayerMath.MAX_LAYERS;
     }
 }

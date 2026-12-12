@@ -25,9 +25,14 @@ class RuntimeEvidenceError(ValueError):
     """The GameTest log cannot prove a complete, non-trivial run."""
 
 
-EXPECTED_REQUIRED_TEST_COUNT = 9  # MINECRAFT-635 (John, comment 58570): the two new-chunk-exclusion
-# GameTests are now `required = false` -- they still run, but no longer count here; see
-# VanillaSnowConversionTest/SectionScanBudgetTest for their no-boot-tested replacement coverage.
+EXPECTED_REQUIRED_TEST_COUNT = 10  # MINECRAFT-635 (self-review, comment 58578): +1 for the
+# tagged-invalid-support regression (migrated snow on minecraft:ice must break, matching real
+# vanilla SnowLayerBlock#canSurvive) -- genuinely not expressible no-boot, since the relevant
+# BlockTags are data-pack-driven and not populated by this repo's no-boot bootstrap trick. The
+# two new-chunk-exclusion GameTests from an earlier round were removed outright (not merely
+# `required = false`, which does not actually exclude a test from this harness's own count or
+# run -- confirmed against the real decompiled GameTestRegistry/Main sources); their coverage
+# moved to VanillaSnowConversionTest/SectionScanBudgetTest's no-boot tests instead.
 
 
 def verify_runtime_log(log_text):

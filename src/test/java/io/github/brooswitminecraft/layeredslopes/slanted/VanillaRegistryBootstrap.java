@@ -34,13 +34,18 @@ package io.github.brooswitminecraft.layeredslopes.slanted;
  * has run once in a given JVM (Gradle's {@code test} task normally forks one JVM for an entire
  * run, not one per class), every later call is an instant no-op; the ~10s real registry
  * population cost measured here is paid at most once per test run, not per test.
+ *
+ * <p>Public (MINECRAFT-635): originally package-private to {@code .slanted}, widened so other
+ * no-boot tests needing real vanilla {@code Block}/{@code BlockState} data -- e.g. {@code
+ * LayeredSnowBlockSupportTest} checking {@code Blocks.STONE}/{@code Blocks.AIR} -- can reuse this
+ * exact bootstrap instead of duplicating it.
  */
-final class VanillaRegistryBootstrap {
+public final class VanillaRegistryBootstrap {
     private static boolean attempted;
 
     private VanillaRegistryBootstrap() {}
 
-    static synchronized void ensure() {
+    public static synchronized void ensure() {
         if (attempted) {
             return;
         }

@@ -207,4 +207,73 @@ public final class VanillaSnowConversionGameTests {
 
         helper.succeed();
     }
+
+    /**
+     * MINECRAFT-635 (self-review, comment 58578): {@link LayeredSnowBlock#survivesOn} must be the
+     * real vanilla {@code SnowLayerBlock#canSurvive} predicate, not a plain "is it air" check.
+     * {@code BlockTags.SNOW_LAYER_CANNOT_SURVIVE_ON}/{@code SNOW_LAYER_CAN_SURVIVE_ON} are
+     * data-pack-driven (loaded from real tag JSON by a server's actual tag-reload machinery) --
+     * confirmed NOT populated by this repo's no-boot {@code VanillaRegistryBootstrap} trick
+     * (which only runs vanilla's static {@code Bootstrap.bootStrap()}), so this specific
+     * tagged-rejection behavior genuinely needs a real loaded server's tag data; it cannot be
+     * proven no-boot (see {@code LayeredSnowBlockSupportTest}'s own doc for the non-tag branches
+     * that CAN). Against the PREVIOUS round's plain "is it air" check, migrated snow on
+     * {@code minecraft:ice} (tagged {@code SNOW_LAYER_CANNOT_SURVIVE_ON}) would have wrongly
+     * survived -- this test would have failed on that code and must pass on the fix.
+     */
+    @GameTest(template = "flat_platform")
+    public static void migratedSnowBreaksOnATaggedInvalidSupportButCraftedSnowIsUnaffected(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        BlockPos migratedOnIce = new BlockPos(1, 2, 1);
+        BlockPos migratedOnStone = new BlockPos(2, 2, 1);
+        BlockPos craftedOnIce = new BlockPos(3, 2, 1);
+
+        helper.setBlock(migratedOnIce.below(), Blocks.ICE.defaultBlockState());
+        helper.setBlock(migratedOnStone.below(), Blocks.STONE.defaultBlockState());
+        helper.setBlock(craftedOnIce.below(), Blocks.ICE.defaultBlockState());
+
+        BlockState migrated = LayeredSlopesMod.LAYERED_SNOW_BLOCK.get().defaultBlockState()
+                .setValue(LayeredBlock.ANCHOR, Anchor.FLOOR)
+                .setValue(LayeredBlock.LAYERS, 6)
+                .setValue(LayeredSnowBlock.MIGRATED, true);
+        BlockState crafted = migrated.setValue(LayeredSnowBlock.MIGRATED, false);
+
+        helper.setBlock(migratedOnIce, migrated);
+        helper.setBlock(migratedOnStone, migrated);
+        helper.setBlock(craftedOnIce, crafted);
+
+        tickLayeredSnow(helper, migratedOnIce);
+        tickLayeredSnow(helper, migratedOnStone);
+        tickLayeredSnow(helper, craftedOnIce);
+
+        BlockState migratedOnIceResult = helper.getBlockState(migratedOnIce);
+        helper.assertTrue(migratedOnIceResult.isAir(),
+                "migrated snow on ice (SNOW_LAYER_CANNOT_SURVIVE_ON) must break, matching vanilla, got " + migratedOnIceResult);
+
+        BlockState migratedOnStoneResult = helper.getBlockState(migratedOnStone);
+        helper.assertTrue(migratedOnStoneResult.is(LayeredSlopesMod.LAYERED_SNOW_BLOCK.get())
+                        && migratedOnStoneResult.getValue(LayeredSnowBlock.MIGRATED),
+                "migrated snow on an ordinary face-full block (stone) must survive, got " + migratedOnStoneResult);
+
+        BlockState craftedOnIceResult = helper.getBlockState(craftedOnIce);
+        helper.assertTrue(craftedOnIceResult.is(LayeredSlopesMod.LAYERED_SNOW_BLOCK.get())
+                        && !craftedOnIceResult.getValue(LayeredSnowBlock.MIGRATED)
+                        && craftedOnIceResult.getValue(LayeredBlock.ANCHOR) == Anchor.FLOOR,
+                "crafted (non-migrated) snow must keep its existing GravityLayeredBlock behavior unchanged -- "
+                        + "ice is non-air, so the OLD support rule it still uses must leave it resting, got " + craftedOnIceResult);
+
+        helper.succeed();
+    }
+
+    /**
+     * Same-package access to the protected {@code tick} override chain
+     * ({@code GravityLayeredBlock}/{@code LayeredSnowBlock}), exactly as production code would
+     * invoke it on a support-relevant neighbor change -- not a reimplementation of its logic.
+     */
+    private static void tickLayeredSnow(GameTestHelper helper, BlockPos pos) {
+        ServerLevel level = helper.getLevel();
+        BlockPos abs = helper.absolutePos(pos);
+        BlockState state = level.getBlockState(abs);
+        ((LayeredSnowBlock) state.getBlock()).tick(state, level, abs, level.getRandom());
+    }
 }

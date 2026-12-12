@@ -30,6 +30,14 @@ bump: minor
   fall/merge/re-anchor mechanic completely unchanged. (An earlier version of this fix tried to
   preserve the `migrated` flag through the generic fall path instead -- wrong fix: vanilla thin
   snow has no falling concept at all to preserve it through.)
+- Self-review follow-up (comment 58578): that support check initially treated any non-air block
+  below as valid support, but real vanilla `SnowLayerBlock#canSurvive` is stricter -- it rejects
+  some solid blocks outright (`BlockTags.SNOW_LAYER_CANNOT_SURVIVE_ON`: ice, packed ice, barrier)
+  and accepts some non-face-full ones regardless of shape (`BlockTags.SNOW_LAYER_CAN_SURVIVE_ON`:
+  honey block, soul sand, mud), otherwise falling back to an upward face-full collision check (or
+  another snow-layer stack at its own max height, since even a full vanilla snow stack's own
+  collision isn't face-full). `LayeredSnowBlock`'s migrated support check now uses that exact
+  predicate; a hand-crafted stack is unaffected.
 
 ### Fixed
 - Self-review follow-up (comments 58565/58566): conversion previously fired unconditionally on
@@ -72,15 +80,22 @@ bump: minor
   collision-lag math (`LayerMath.snowCollisionHeight`) against John's confirmed 1/4/8 -> 0/6/14
   numbers, the melt-light threshold (`LayerMath.shouldMeltInLight`), the new-chunk-exclusion
   decision (`VanillaSnowConversion.isEligibleForMigration`, including the durable "excluded as new,
-  then reloaded non-new" case), and the per-tick budget/resume scheduler
-  (`SectionScanBudget`/`SectionScanBudgetTest`, the exact shared algorithm `onLevelTick` runs) --
-  including the "queue multiple chunks, first tick yields, later ticks finish" regression and a
-  mixed stale-and-real-job case proving stale inspections are bounded by the budget too.
-- The Minecraft-boot GameTest suite stays at the original 9 required cases (John, comment 58570):
-  there is no annotation in this test harness that runs a test while excluding it from
-  `runGameTestServer`'s own count (`required = false` and `manualOnly = true` were both tried and
-  confirmed, against the real decompiled sources, to have no effect on this dedicated server's own
-  test selection or its "N required tests passed" summary), so the new-chunk-exclusion coverage
-  lives in the no-boot test above instead, with the real event-wiring/persistence proof left to the
+  then reloaded non-new" case), the per-tick budget/resume scheduler
+  (`SectionScanBudget`/`SectionScanBudgetTest`, the exact shared algorithm `onLevelTick` runs,
+  including "queue multiple chunks, first tick yields, later ticks finish" and a mixed
+  stale-and-real-job case), and the non-tag-dependent branches of the migrated support predicate
+  (`LayeredSnowBlock.survivesOn`, face-full and no-support cases, via
+  `LayeredSnowBlockSupportTest` and this repo's existing no-boot vanilla-registry bootstrap).
+- The Minecraft-boot GameTest suite grew from 9 to **10** required cases this round (self-review,
+  comment 58578): `BlockTags.SNOW_LAYER_CANNOT_SURVIVE_ON`/`SNOW_LAYER_CAN_SURVIVE_ON` are
+  data-pack-driven and NOT populated by this repo's no-boot vanilla-registry bootstrap (confirmed
+  empirically -- it only runs vanilla's static `Bootstrap.bootStrap()`, not real tag-reload), so
+  the tagged-rejection half of the migrated support predicate (migrated snow on `minecraft:ice`
+  must break) genuinely cannot be proven no-boot; this is a different, newly-surfaced correctness
+  property from the one John's comment 58570 "no new boot gate" instruction addressed (the earlier
+  new-chunk-exclusion GameTests were removed outright rather than kept at `required = false`/
+  `manualOnly = true` -- confirmed against the real decompiled sources that neither annotation
+  actually excludes a test from this dedicated server's own count or run). The real
+  event-wiring/persistence proof, and the migrated-vs-crafted distinction in-game, are left to the
   one disposable save/reopen playtest. See `docs/MINECRAFT-635-playtest-fixture.md` for that
-  fixture, covering collision/melt/persistence AND fresh-chunk exclusion in-game.
+  fixture, covering collision/melt/persistence, fresh-chunk exclusion, and the support-pair check.
