@@ -33,18 +33,30 @@ bump: minor
   `vanilla_snow_migration_pending` chunk attachment, surviving save/reload/restart): a chunk that
   is new the first time this handler observes it is permanently excluded, everything it
   accumulates afterward included; a chunk that already existed is converted once and then also
-  permanently sealed. This GameTest-extending fix was required because the property (durable
-  exclusion across a real `ChunkEvent.Load`/attachment round trip) is not expressible no-boot.
+  permanently sealed.
+- John's follow-up (comment 58570): the deferred conversion no longer drains its whole pending
+  queue in a single tick, and no longer scans every Y in every section regardless of content. Work
+  is now bounded to a fixed number of sections per `LevelTickEvent.Post` across the whole queue (a
+  "deep chunk" can no longer monopolize a tick), a section whose own palette cannot contain
+  `minecraft:snow` is skipped entirely at the cost of one cheap palette check instead of a full
+  16x16x16 scan, and a chunk's migration decision is only durably sealed once every one of its
+  sections has actually been visited -- a scan interrupted mid-chunk by the tick's budget resumes
+  exactly where it left off on a later tick, never re-scanning finished sections or skipping
+  unfinished ones.
 
 ### Testing
 - Fast no-boot unit tests cover the thickness mapping (`LayerMath.fromVanillaSnowLayers`), the
   collision-lag math (`LayerMath.snowCollisionHeight`) against John's confirmed 1/4/8 -> 0/6/14
-  numbers, the melt-light threshold (`LayerMath.shouldMeltInLight`), and the new-chunk-exclusion
-  decision (`VanillaSnowConversion.isEligibleForMigration`).
-- The Minecraft-boot GameTest suite grew from 9 to 11 this round specifically for the
-  new-chunk-exclusion fix above (exclusion on first load, and durable exclusion across a later
-  non-new reload) -- the prior round's collision/melt behavior deliberately stayed no-boot-only,
-  per John's instruction, and that choice is unchanged; this is a different, newly surfaced
-  correctness property that a boot test is the only way to actually prove. See
-  `docs/MINECRAFT-635-playtest-fixture.md` for the disposable save/reopen fixture Tayne can use
-  for in-game collision/melt/persistence verification.
+  numbers, the melt-light threshold (`LayerMath.shouldMeltInLight`), the new-chunk-exclusion
+  decision (`VanillaSnowConversion.isEligibleForMigration`, including the durable "excluded as new,
+  then reloaded non-new" case), and the per-tick budget/resume math
+  (`SectionScanBudget`/`SectionScanBudgetTest`) -- including the exact "queue multiple chunks,
+  first tick yields, later ticks finish" regression John asked for.
+- The Minecraft-boot GameTest suite stays at the original 9 required cases (John, comment 58570):
+  there is no annotation in this test harness that runs a test while excluding it from
+  `runGameTestServer`'s own count (`required = false` and `manualOnly = true` were both tried and
+  confirmed, against the real decompiled sources, to have no effect on this dedicated server's own
+  test selection or its "N required tests passed" summary), so the new-chunk-exclusion coverage
+  lives in the no-boot test above instead, with the real event-wiring/persistence proof left to the
+  one disposable save/reopen playtest. See `docs/MINECRAFT-635-playtest-fixture.md` for that
+  fixture, covering collision/melt/persistence AND fresh-chunk exclusion in-game.

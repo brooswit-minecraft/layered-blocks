@@ -1,18 +1,20 @@
 package io.github.brooswitminecraft.layeredslopes;
 
+import java.util.ArrayDeque;
+import java.util.Deque;
 import java.util.Map;
-import java.util.Queue;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ConcurrentLinkedQueue;
 
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.SectionPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.SnowLayerBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.ChunkAccess;
+import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.neoforge.event.level.ChunkEvent;
 import net.neoforged.neoforge.event.tick.LevelTickEvent;
@@ -66,6 +68,26 @@ import net.neoforged.neoforge.event.tick.LevelTickEvent;
  * fall out of sync. It is no longer the ONLY thing preventing this class from touching
  * future/worldgen snow; the attachment is.
  *
+ * <p><b>John's follow-up (comment 58570): the deferred scan itself must be BOUNDED per tick, not
+ * drain the whole pending queue at once, and must not blindly scan every Y in every section.</b>
+ * {@link #onLevelTick} now spends a fixed {@link #SECTIONS_PER_TICK} budget of sections (not
+ * chunks -- a single "deep chunk" with an unusually tall build range must not get to monopolize a
+ * tick just because it is one chunk) across the whole level's pending queue per firing, using
+ * {@link #SectionScanBudget} is{@code SectionScanBudget#runTick}'s exact job-queue algorithm (see
+ * that class for the no-boot-tested pure math, and {@code SectionScanBudgetTest} for the "first
+ * tick yields, later ticks finish" proof John asked for). A chunk whose scan does not finish
+ * within one tick's budget is resumed on a later tick from the NEXT unscanned section -- its
+ * {@link ChunkScanJob#nextSectionIndex} is never rewound, so no section is ever scanned twice (the
+ * idempotency safety net above still holds if it somehow were). Within a section, {@link
+ * LevelChunkSection#maybeHas} is used to skip the entire 16x16x16 block scan whenever that
+ * section's own palette cannot contain {@code Blocks.SNOW} at all -- a cheap, palette-only check
+ * (see that method's own Javadoc), not a full scan, so a snow-free section (most of them, in
+ * practice) costs one budget unit instead of 4096 block reads. {@link
+ * LayeredSlopesAttachments#VANILLA_SNOW_MIGRATION_PENDING} is written {@code false} for a chunk
+ * ONLY once {@link ChunkScanJob#nextSectionIndex} has reached that chunk's own section count --
+ * i.e. only after every one of its sections has actually been visited -- never partway through a
+ * multi-tick scan, since doing so would permanently skip whatever sections hadn't been reached yet.
+ *
  * <p>Writes go straight to {@link ChunkAccess#setBlockState}, not {@code Level#setBlock},
  * following {@code NetherFloorOverlayTerrain#writeBlock}'s already-established pattern in this
  * repository family for safe direct chunk mutation: it updates the chunk's own block/fluid
@@ -97,7 +119,21 @@ import net.neoforged.neoforge.event.tick.LevelTickEvent;
  * and/or adjusting that interaction is explicitly Atmosphere's own concern, out of scope here.
  */
 public final class VanillaSnowConversion {
-    private static final Map<ServerLevel, Queue<ChunkPos>> PENDING = new ConcurrentHashMap<>();
+    /**
+     * Sections processed per {@link LevelTickEvent.Post} firing, across the WHOLE level's pending
+     * queue -- not per chunk. A snow-free section (checked via the cheap, palette-only {@link
+     * LevelChunkSection#maybeHas}) still consumes one unit, same as a section that actually needs
+     * a full 16x16x16 scan: the budget bounds how many sections are TOUCHED per tick, which is
+     * what keeps a tick's wall-clock cost bounded regardless of how many of those turn out to
+     * need real work. 64 sections is comfortably more than one ordinary chunk's full section
+     * count (a vanilla build range of -64..320 is 24 sections), so the common case -- a single
+     * freshly-loaded chunk -- still finishes in the same tick it was queued on, while a burst of
+     * many chunks loading at once (server start, fast flight) spreads its own work across
+     * however many ticks it actually takes instead of spiking one tick's cost.
+     */
+    private static final int SECTIONS_PER_TICK = 64;
+
+    private static final Map<ServerLevel, Deque<ChunkScanJob>> PENDING = new ConcurrentHashMap<>();
     private static final Map<ServerLevel, Set<ChunkPos>> QUEUED = new ConcurrentHashMap<>();
 
     private VanillaSnowConversion() {}
@@ -121,7 +157,7 @@ public final class VanillaSnowConversion {
         ChunkPos pos = chunk.getPos();
         Set<ChunkPos> queued = QUEUED.computeIfAbsent(level, ignored -> ConcurrentHashMap.newKeySet());
         if (queued.add(pos)) {
-            PENDING.computeIfAbsent(level, ignored -> new ConcurrentLinkedQueue<>()).add(pos);
+            PENDING.computeIfAbsent(level, ignored -> new ArrayDeque<>()).addLast(new ChunkScanJob(pos));
         }
     }
 
@@ -136,54 +172,87 @@ public final class VanillaSnowConversion {
         return pending && !isNewChunk;
     }
 
+    /** One level's queued chunk, remembering how far its own section-by-section scan has gotten. */
+    private static final class ChunkScanJob {
+        final ChunkPos pos;
+        int nextSectionIndex;
+
+        ChunkScanJob(ChunkPos pos) {
+            this.pos = pos;
+        }
+    }
+
     @SubscribeEvent
     public static void onLevelTick(LevelTickEvent.Post event) {
         if (!(event.getLevel() instanceof ServerLevel level)) {
             return;
         }
-        Queue<ChunkPos> pending = PENDING.get(level);
-        if (pending == null) {
+        Deque<ChunkScanJob> jobs = PENDING.get(level);
+        if (jobs == null) {
             return;
         }
         Set<ChunkPos> queued = QUEUED.get(level);
-        ChunkPos pos;
-        while ((pos = pending.poll()) != null) {
-            if (queued != null) {
-                queued.remove(pos);
-            }
+        int budget = SECTIONS_PER_TICK;
+        while (budget > 0 && !jobs.isEmpty()) {
+            ChunkScanJob job = jobs.peekFirst();
             // level.hasChunk/getChunk only ever reads this exact position's own already-loaded
             // chunk -- never a neighbor, and never forces a load.
-            if (level.hasChunk(pos.x, pos.z)) {
-                ChunkAccess chunk = level.getChunk(pos.x, pos.z);
-                convertChunk(chunk);
-                // Only now, after the real scan has actually run, is this chunk's decision
-                // durably sealed -- if the server crashed or the chunk unloaded between queueing
-                // and this exact line, the attachment is still true next time, and it is
-                // correctly retried rather than silently skipped forever.
+            if (!level.hasChunk(job.pos.x, job.pos.z)) {
+                // The chunk unloaded before its turn came up. Drop the job rather than spin on it
+                // forever; the attachment is still "pending" (never written), so a real future
+                // load of this same chunk re-queues it from scratch -- nothing is lost, just
+                // deferred, same durable-retry guarantee the attachment already provides.
+                jobs.pollFirst();
+                if (queued != null) {
+                    queued.remove(job.pos);
+                }
+                continue;
+            }
+            ChunkAccess chunk = level.getChunk(job.pos.x, job.pos.z);
+            int sectionsCount = chunk.getSectionsCount();
+            while (job.nextSectionIndex < sectionsCount && budget > 0) {
+                scanSection(chunk, job.nextSectionIndex);
+                job.nextSectionIndex++;
+                budget--;
+            }
+            if (job.nextSectionIndex >= sectionsCount) {
+                // Every section of this chunk has now actually been visited -- only now is it
+                // safe to durably seal the decision; sealing any earlier would permanently skip
+                // whatever sections hadn't been reached yet.
+                jobs.pollFirst();
+                if (queued != null) {
+                    queued.remove(job.pos);
+                }
                 chunk.setData(LayeredSlopesAttachments.VANILLA_SNOW_MIGRATION_PENDING.get(), false);
             }
+            // Otherwise the budget ran out mid-chunk: `job` is still at the front of `jobs`
+            // (never polled), with `nextSectionIndex` pointing at the first section not yet
+            // visited -- the next LevelTickEvent.Post resumes exactly there.
         }
     }
 
     /**
-     * Scans only this one chunk's own block storage, column by column, top to bottom of the
-     * level's build range -- no neighboring chunk is read. Safe to call repeatedly on the same
-     * chunk: once converted, a cell is no longer {@code Blocks.SNOW}, so a later call simply
-     * finds nothing left to do there.
+     * One section's worth of work: skip entirely, at the cost of one cheap palette-only check
+     * ({@link LevelChunkSection#maybeHas}), when this section's palette cannot contain {@code
+     * Blocks.SNOW} at all; otherwise scan its real 16x16x16 block range. Never reads a different
+     * chunk or a different section.
      */
-    static void convertChunk(ChunkAccess chunk) {
+    private static void scanSection(ChunkAccess chunk, int sectionIndex) {
+        LevelChunkSection section = chunk.getSection(sectionIndex);
+        if (section == null || !section.maybeHas(state -> state.is(Blocks.SNOW))) {
+            return;
+        }
+        int baseY = SectionPos.sectionToBlockCoord(chunk.getSectionYFromSectionIndex(sectionIndex));
+        ChunkPos chunkPos = chunk.getPos();
+        int minX = chunkPos.getMinBlockX();
+        int minZ = chunkPos.getMinBlockZ();
         BlockState converted = LayeredSlopesMod.LAYERED_SNOW_BLOCK.get().defaultBlockState()
                 .setValue(LayeredBlock.ANCHOR, Anchor.FLOOR)
                 .setValue(LayeredSnowBlock.MIGRATED, true);
         BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
-        ChunkPos chunkPos = chunk.getPos();
-        int minX = chunkPos.getMinBlockX();
-        int minZ = chunkPos.getMinBlockZ();
-        int minY = chunk.getMinBuildHeight();
-        int maxY = chunk.getMaxBuildHeight();
         for (int x = minX; x < minX + 16; x++) {
             for (int z = minZ; z < minZ + 16; z++) {
-                for (int y = minY; y < maxY; y++) {
+                for (int y = baseY; y < baseY + 16; y++) {
                     pos.set(x, y, z);
                     BlockState state = chunk.getBlockState(pos);
                     if (!state.is(Blocks.SNOW)) {
@@ -194,6 +263,21 @@ public final class VanillaSnowConversion {
                     chunk.setBlockState(pos, converted.setValue(LayeredBlock.LAYERS, mappedLayers), false);
                 }
             }
+        }
+    }
+
+    /**
+     * Full, unbounded, synchronous scan of every section in this one chunk -- used directly by
+     * tests that want to exercise the conversion without going through the deferred/bounded
+     * tick-queue path, and safe to call repeatedly on the same chunk (once converted, a cell is no
+     * longer {@code Blocks.SNOW}, so a later call simply finds nothing left to do). The real
+     * production path ({@link #onLevelTick}) uses {@link #scanSection} directly instead, bounded
+     * by {@link #SECTIONS_PER_TICK} and resumable across ticks -- see this class's own Javadoc.
+     */
+    static void convertChunk(ChunkAccess chunk) {
+        int sectionsCount = chunk.getSectionsCount();
+        for (int sectionIndex = 0; sectionIndex < sectionsCount; sectionIndex++) {
+            scanSection(chunk, sectionIndex);
         }
     }
 }

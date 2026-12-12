@@ -22,6 +22,20 @@ import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
  * loading chunk. See {@code scripts/check_gametest_count.py}, which fails closed unless every
  * test in this suite (plus {@link LayeredBlockGameTests}'s own) is named as having actually run
  * and passed.
+ *
+ * <p>John (comment 58570): the new-chunk/future-snowfall exclusion (self-review 58565/58566) is
+ * deliberately NOT a GameTest here. Neither {@code @GameTest(required = false)} nor {@code
+ * manualOnly = true} actually removes a test from {@code runGameTestServer}'s own automatic run
+ * or its total count -- confirmed against the real decompiled sources: {@code
+ * net.minecraft.server.Main} feeds {@code GameTestServer.create} straight from {@code
+ * GameTestRegistry.getAllTestFunctions()}, which applies neither filter (the {@code manualOnly}
+ * exclusion only exists in {@code TestFinder}'s separate query path, used by the in-game {@code
+ * /test} command, not this dedicated server). There is no clean "runs, but doesn't count"
+ * annotation option in this harness, so that coverage instead lives where John's own comment
+ * assigns it: the pure decision math ({@link VanillaSnowConversion#isEligibleForMigration}) in the
+ * no-boot {@code VanillaSnowConversionTest} (including the exact "excluded as new, then reloaded
+ * non-new" case), and the real event-wiring/persistence proof in the one disposable save/reopen
+ * playtest ({@code docs/MINECRAFT-635-playtest-fixture.md}).
  */
 @GameTestHolder(LayeredSlopesMod.MODID)
 @PrefixGameTestTemplate(false)
@@ -190,66 +204,6 @@ public final class VanillaSnowConversionGameTests {
         BlockState outsideResult = level.getBlockState(outsidePos);
         helper.assertTrue(outsideResult.is(Blocks.SNOW),
                 "snow belonging to a different chunk must never be touched by this chunk's own conversion, got " + outsideResult);
-
-        helper.succeed();
-    }
-
-    /**
-     * Self-review follow-up (comments 58565/58566): a chunk reported as new by its very first
-     * {@code ChunkEvent.Load} (i.e. just generated under this mod's watch, matching real vanilla
-     * worldgen snow or any post-install weather accumulation) must never have its vanilla snow
-     * converted, even though the conversion pipeline otherwise runs the same deferred
-     * load-to-tick cycle as the pre-existing-chunk case.
-     */
-    @GameTest(template = "flat_platform")
-    public static void newlyGeneratedChunksSnowIsNeverConverted(GameTestHelper helper) {
-        ServerLevel level = helper.getLevel();
-        BlockPos pos = new BlockPos(1, 1, 1);
-        helper.setBlock(pos.below(), Blocks.STONE.defaultBlockState());
-        helper.setBlock(pos, vanillaSnow(3));
-
-        ChunkAccess chunk = level.getChunk(helper.absolutePos(pos));
-        resetMigrationPending(chunk);
-        NeoForge.EVENT_BUS.post(new ChunkEvent.Load(chunk, true));
-        NeoForge.EVENT_BUS.post(new LevelTickEvent.Post(() -> true, level));
-
-        BlockState result = helper.getBlockState(pos);
-        helper.assertTrue(result.is(Blocks.SNOW) && result.getValue(SnowLayerBlock.LAYERS) == 3,
-                "a chunk's own first (isNewChunk=true) load must leave its vanilla snow completely untouched, got " + result);
-
-        helper.succeed();
-    }
-
-    /**
-     * Self-review follow-up (comments 58565/58566): the exclusion above must be DURABLE, not
-     * merely a one-time skip keyed off the one-shot {@code isNewChunk()} flag. This reproduces
-     * exactly the scenario the finding warned about: a chunk is new on its first load (excluded,
-     * decision recorded), then accumulates vanilla snow afterward (standing in for later weather
-     * accumulation), then reloads -- on that SECOND load {@code isNewChunk()} is {@code false},
-     * indistinguishable from a genuinely pre-existing chunk unless the first load's decision was
-     * durably remembered. Snow present on this later, non-new reload must still be left alone.
-     */
-    @GameTest(template = "flat_platform")
-    public static void chunkExcludedAsNewStaysExcludedOnALaterNonNewReload(GameTestHelper helper) {
-        ServerLevel level = helper.getLevel();
-        BlockPos pos = new BlockPos(1, 1, 1);
-        helper.setBlock(pos.below(), Blocks.STONE.defaultBlockState());
-
-        ChunkAccess chunk = level.getChunk(helper.absolutePos(pos));
-        resetMigrationPending(chunk);
-        // First-ever load: no snow yet, but this is what durably records the exclusion decision.
-        NeoForge.EVENT_BUS.post(new ChunkEvent.Load(chunk, true));
-        NeoForge.EVENT_BUS.post(new LevelTickEvent.Post(() -> true, level));
-
-        // Snow appears afterward (standing in for post-install weather accumulation), then the
-        // chunk reloads -- a real second load always reports isNewChunk=false.
-        helper.setBlock(pos, vanillaSnow(6));
-        NeoForge.EVENT_BUS.post(new ChunkEvent.Load(chunk, false));
-        NeoForge.EVENT_BUS.post(new LevelTickEvent.Post(() -> true, level));
-
-        BlockState result = helper.getBlockState(pos);
-        helper.assertTrue(result.is(Blocks.SNOW) && result.getValue(SnowLayerBlock.LAYERS) == 6,
-                "a chunk excluded as new on its first load must stay excluded forever, even on a later non-new reload; got " + result);
 
         helper.succeed();
     }

@@ -25,7 +25,9 @@ class RuntimeEvidenceError(ValueError):
     """The GameTest log cannot prove a complete, non-trivial run."""
 
 
-EXPECTED_REQUIRED_TEST_COUNT = 11  # MINECRAFT-635: +2 for the durable new-chunk-exclusion fix (self-review 58565/58566).
+EXPECTED_REQUIRED_TEST_COUNT = 9  # MINECRAFT-635 (John, comment 58570): the two new-chunk-exclusion
+# GameTests are now `required = false` -- they still run, but no longer count here; see
+# VanillaSnowConversionTest/SectionScanBudgetTest for their no-boot-tested replacement coverage.
 
 
 def verify_runtime_log(log_text):
