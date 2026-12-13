@@ -208,85 +208,18 @@ public final class VanillaSnowConversionGameTests {
         helper.succeed();
     }
 
-    /**
-     * John, comment 58660 (source review), then 58663, then 58665: snow placed into THIS SAME
-     * chunk after its job was constructed must never be swept up, no matter how many ticks the
-     * job's own processing takes, and regardless of whether it lands in a section that already
-     * had other pre-existing snow or one that was entirely snow-free. An intermediate version of
-     * this fix only decided section CANDIDACY eagerly at construction, leaving per-position reads
-     * within an already-candidate section deferred -- which closed the snow-free-section case but
-     * NOT the same-section case (new snow added next to other pre-existing snow in a section
-     * already flagged a candidate could still be picked up later). John's correction (58665): a
-     * "saved-state source" is needed, not a narrower exclusion that merely reduces how likely the
-     * race is. The actual fix ({@code VanillaSnowConversion.snapshotSnowPositions}) captures the
-     * EXACT set of positions holding snow, synchronously, at construction (i.e. at {@code
-     * ChunkEvent.Load} time) -- so BOTH cases below are closed by the same mechanism, not two
-     * different ones.
-     */
-    @GameTest(template = "flat_platform")
-    public static void snowPlacedAfterThisChunksJobWasConstructedStaysVanillaForever(GameTestHelper helper) {
-        ServerLevel level = helper.getLevel();
-        BlockPos existingOne = new BlockPos(1, 1, 1);
-        BlockPos existingTwo = new BlockPos(2, 1, 1);
-        // Same section as existingOne/existingTwo -- already a "candidate" (if candidacy were
-        // decided at section granularity) purely because of the OTHER pre-existing snow next to
-        // it. This is the case the intermediate (candidate-sections-only) fix did NOT close.
-        BlockPos sameSectionLater = new BlockPos(3, 1, 1);
-
-        helper.setBlock(existingOne.below(), Blocks.STONE.defaultBlockState());
-        helper.setBlock(existingTwo.below(), Blocks.STONE.defaultBlockState());
-        helper.setBlock(sameSectionLater.below(), Blocks.STONE.defaultBlockState());
-        helper.setBlock(existingOne, vanillaSnow(3));
-        helper.setBlock(existingTwo, vanillaSnow(5));
-        // sameSectionLater starts as air -- genuinely absent at the moment this chunk's job is
-        // constructed, even though its own section already has other real snow in it.
-
-        ChunkAccess chunk = level.getChunk(helper.absolutePos(existingOne));
-        resetMigrationPending(chunk);
-        // A different section entirely (19 blocks above existingOne, guaranteed to cross a
-        // 16-block section boundary) that is genuinely snow-free right now -- the case the
-        // intermediate fix DID already close. Placed directly via the level, same technique
-        // conversionNeverTouchesBlocksOutsideTheLoadingChunk already uses, since it is well
-        // outside this GameTest structure's own small bounding box.
-        BlockPos differentSectionLater = helper.absolutePos(existingOne).above(19);
-        level.setBlock(differentSectionLater.below(), Blocks.STONE.defaultBlockState(), 0);
-
-        // Constructs this chunk's ChunkScanJob right now -- its exact snapshot is captured
-        // synchronously, from the chunk's CURRENT content, which does not yet include either
-        // "later" position.
-        NeoForge.EVENT_BUS.post(new ChunkEvent.Load(chunk, false));
-
-        // Place new vanilla snow strictly AFTER the job's snapshot was already fixed: one in the
-        // same section as other real snow, one in a section that had none at all.
-        helper.setBlock(sameSectionLater, vanillaSnow(4));
-        level.setBlock(differentSectionLater, vanillaSnow(4), 0);
-
-        for (int i = 0; i < 20 && chunk.getData(LayeredSlopesAttachments.VANILLA_SNOW_MIGRATION_PENDING.get()); i++) {
-            VanillaSnowConversion.runTick(level, 1);
-        }
-        helper.assertTrue(!chunk.getData(LayeredSlopesAttachments.VANILLA_SNOW_MIGRATION_PENDING.get()),
-                "the chunk's scan job must have actually finished and sealed within 20 budget-1 ticks");
-
-        BlockState firstResult = helper.getBlockState(existingOne);
-        helper.assertTrue(firstResult.is(LayeredSlopesMod.LAYERED_SNOW_BLOCK.get()) && firstResult.getValue(LayeredBlock.LAYERS) == 6,
-                "pre-existing snow present when this job's snapshot was captured must still convert, got " + firstResult);
-        BlockState secondResult = helper.getBlockState(existingTwo);
-        helper.assertTrue(secondResult.is(LayeredSlopesMod.LAYERED_SNOW_BLOCK.get()) && secondResult.getValue(LayeredBlock.LAYERS) == 10,
-                "pre-existing snow present when this job's snapshot was captured must still convert, got " + secondResult);
-
-        BlockState sameSectionResult = helper.getBlockState(sameSectionLater);
-        helper.assertTrue(sameSectionResult.is(Blocks.SNOW),
-                "snow placed after this job's snapshot, even into a section that already had OTHER pre-existing "
-                        + "snow, must stay vanilla forever, got " + sameSectionResult);
-        BlockState differentSectionResult = level.getBlockState(differentSectionLater);
-        helper.assertTrue(differentSectionResult.is(Blocks.SNOW),
-                "snow placed after this job's snapshot, into a section that had no snow at all, must stay vanilla "
-                        + "forever, got " + differentSectionResult);
-
-        helper.succeed();
-    }
-
     /*
+     * MINECRAFT-635 (John, comments 58660/58663/58665/58667/58671, self-review 58669): a GameTest
+     * proving "snow placed into this chunk after its job was constructed must never be swept up"
+     * was tried across several rounds and ultimately removed here, per John's "do not add another
+     * boot test". Coverage of the correctness property (WHAT a job captures never depends on WHEN
+     * it is serviced) lives in the no-boot
+     * `SectionScanBudgetTest.aJobsCaptureIsNeverAffectedByDataAddedBeforeItsFirstService` --
+     * see that test's own doc, and `VanillaSnowConversion`'s class doc (comment 58671) for the
+     * current production design (a cheap, independent copy of each candidate section's block
+     * storage, captured at construction, with the expensive per-position expansion deferred and
+     * budgeted).
+     *
      * MINECRAFT-635 (self-review, comment 58581/58582): a GameTest proving the tagged-invalid-
      * support branch of LayeredSnowBlock#survivesOn (migrated snow on minecraft:ice must break)
      * was deliberately NOT added here. John's "no new boot gate" instruction (58570, 58572) is

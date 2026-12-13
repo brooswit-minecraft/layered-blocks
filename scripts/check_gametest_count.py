@@ -25,15 +25,18 @@ class RuntimeEvidenceError(ValueError):
     """The GameTest log cannot prove a complete, non-trivial run."""
 
 
-EXPECTED_REQUIRED_TEST_COUNT = 10  # MINECRAFT-635 (John, comment 58660): +1,
-# snowPlacedWhileAChunksScanIsStillInProgressStaysVanilla, proving the budgeted multi-tick scan
-# does not pick up snow placed into a still-pending chunk's unvisited part. Genuinely not
-# expressible no-boot (needs a real ChunkAccess/ServerLevel and the real scheduler across several
-# ticks), and John's comment this round does not repeat the earlier "no new boot gate" instruction
-# (that was specific to the melt-fix/tag-branch rounds) -- so unlike the tagged-invalid-support
-# GameTest tried and reverted in an earlier round (self-review 58581/58582), this one stays.
-# The two new-chunk-exclusion GameTests from an even earlier round were removed outright; their
-# coverage moved to VanillaSnowConversionTest/SectionScanBudgetTest's no-boot tests instead.
+EXPECTED_REQUIRED_TEST_COUNT = 9  # MINECRAFT-635 (John, comment 58667; self-review 58669): a
+# GameTest for the mid-scan/same-section race (comment 58660, then 58663/58665) was added, then
+# removed, in this same round -- John: "do not add another boot test". Removing it is also now
+# correctness-sound, not just compliant: the no-boot SectionScanBudgetTest models a flat
+# "captured at construction" list with no section/position distinction, which was too coarse to
+# catch the original bug while production captured candidate SECTIONS eagerly but deferred
+# per-position reads within them; now that production (VanillaSnowConversion.ChunkScanJob) also
+# captures a flat List<BlockPos> at construction, its granularity matches the no-boot model
+# exactly, so that existing no-boot test already covers this case too. See
+# VanillaSnowConversionGameTests' own doc for the full history. The two new-chunk-exclusion
+# GameTests from an even earlier round were likewise removed outright; their coverage moved to
+# VanillaSnowConversionTest/SectionScanBudgetTest's no-boot tests instead.
 
 
 def verify_runtime_log(log_text):

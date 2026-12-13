@@ -69,10 +69,21 @@ bump: minor
   stays bounded by a fixed world constant (max build height), not by queue depth. Any position not
   already in that captured list -- same section as other pre-existing snow, or a section with none
   at all -- is therefore NEVER examined by this job, no matter what gets placed into it afterward,
-  how long the job waits queued, or how the scheduler happens to divide its budget. The real,
-  expensive WRITE for each already-captured position stays fully deferred and budgeted, one
-  position per tick-budget unit. `SectionScanBudget.runTick` itself is unchanged -- still drains
-  the front job first; it was never the right place to fix this.
+  how long the job waits queued, or how the scheduler happens to divide its budget. `SectionScanBudget.runTick`
+  itself is unchanged -- still drains the front job first; it was never the right place to fix this.
+- John's final correction on the fix above (comment 58671): capturing the EXACT set of positions
+  eagerly, at construction, closed the race completely but reintroduced an unbounded-per-tick cost
+  of its own -- many `ChunkEvent.Load` firings can land in the same real tick (mass chunk loading),
+  and each one's full 4096-position-per-section enumeration happened synchronously, outside the
+  per-tick budget entirely. The actual, final fix: take a cheap, independent COPY of each candidate
+  section's own block storage (`LevelChunkSection#getStates().copy()` -- a real method, a compact
+  data-structure clone, not a position-by-position read) at construction, instead of eagerly
+  enumerating exact positions. A copy, once taken, cannot reflect anything placed into the live
+  chunk afterward, in that section or any other -- still a true saved-state source, closing the
+  race regardless of timing. The real, expensive per-position EXPANSION (iterating a frozen
+  section's 4096 local entries and converting whichever are snow) stays fully deferred and
+  budgeted, one frozen section per tick-budget unit, exactly the per-tick cost model this ticket
+  has had since comment 58570.
 - Tayne's disposable playtest (comment 58648): melt previously dropped `layered_snow_block` items
   (8, for a 4-layer migrated stack that melted). Real vanilla snow melts with no drop at all --
   `SnowLayerBlock#randomTick` also calls `dropResources` unconditionally, but vanilla snow's own
@@ -118,19 +129,18 @@ bump: minor
   not accumulate an entry per level that has ever unloaded.
 
 ### Testing
-- The Minecraft-boot GameTest suite grew from 9 to **10** required cases two rounds ago (John,
-  comment 58660) and stays at 10 this round -- the same test, now
-  `snowPlacedAfterThisChunksJobWasConstructedStaysVanillaForever` (renamed/strengthened for
-  comment 58665's complete fix: it now proves BOTH halves in one test -- new snow placed into a
-  section that already had other pre-existing snow, AND new snow placed into a section that had
-  none at all -- both must stay vanilla forever, since the real fix captures exact positions, not
-  section-level candidacy). Drives the real scheduler (`VanillaSnowConversion.runTick`, factored
-  out of `onLevelTick` so a test can pass an explicit small budget) and confirms pre-existing snow
-  still converts correctly while both later-placed stacks stay vanilla forever. Genuinely not
-  expressible no-boot (needs a real `ChunkAccess`/`ServerLevel`); John's comment this round does
-  not repeat the earlier "no new boot gate" instruction (specific to the melt-fix/tag-branch
-  rounds), so unlike the tagged-invalid-support GameTest tried and reverted earlier (self-review
-  58581/58582), this one stays, unchanged in count.
+- The Minecraft-boot GameTest suite grew from 9 to 10 required cases for two rounds (John,
+  comment 58660, then 58663/58665) and is back to **9** this round (John, comment 58667; self-
+  review 58669: "do not add another boot test" / "retain the 9-case boot gate"). This is
+  correctness-sound, not merely compliant: the dedicated GameTest existed because the no-boot
+  `SectionScanBudgetTest` fake job modeled a flat "captured at construction" list with no section/
+  position distinction, which was too coarse to catch the real bug while production captured
+  candidate SECTIONS eagerly but deferred per-position reads within them. Once production also
+  captured a flat exact-position list at construction, that granularity mismatch was gone, so the
+  existing no-boot test already covered the scenario -- the GameTest was genuinely redundant, not
+  just trimmed for budget. (Production has since moved on again, to the frozen-section-copy design
+  below; see the new `VanillaSnowConversionCaptureTest` for how that specific design is now
+  covered no-boot instead.)
 - New no-boot regression (John, comment 58663, corrected 58665: "one no-boot regression with the
   real scheduler and production eligibility seam... verify it fails for fairness-only"):
   `SectionScanBudgetTest.aJobsCaptureIsNeverAffectedByDataAddedBeforeItsFirstService` drives the
@@ -142,6 +152,23 @@ bump: minor
   first `workOneUnit()` call instead fails this exact assertion regardless of scheduling, proving
   the fix is genuinely about WHEN data is captured, not about scheduling fairness. All pre-existing
   `SectionScanBudgetTest` cases are unchanged -- the scheduler itself was not touched in the end.
+- New no-boot regression against the REAL production capture method, not a fake stand-in (John,
+  comment 58671: "Have one fast test call the production capture/eligibility seam with the real
+  scheduler... it should fail if that seam reads live state"). `VanillaSnowConversionCaptureTest`
+  (new) constructs a genuine `ChunkAccess` (a real `ProtoChunk`) no-boot -- confirmed empirically,
+  not assumed, that this needs only vanilla's static registry bootstrap plus one manually-built,
+  manually-registered fake `minecraft:plains` biome (which `LevelChunkSection`'s own constructor
+  needs to resolve) -- and drives `VanillaSnowConversion.frozenCandidateSections` (widened from
+  `private` to package-private for this) directly. Proves: pre-existing snow is captured correctly;
+  a live mutation made strictly AFTER capture, even in the SAME already-candidate section, is never
+  reflected in the frozen copy; a section with no snow at capture time yields zero candidates,
+  unaffected by any later mutation. Verified empirically (ran it) that temporarily removing the
+  `.copy()` call and reading `section.getStates()` directly -- i.e. the exact bug this guards
+  against -- makes this test fail. What this does NOT cover (needs a real `ServerLevel`, or this
+  mod's own registered block, neither buildable no-boot -- the latter confirmed in an earlier
+  round to throw `IllegalStateException: Registry is already frozen`): the scheduler-driven WRITE
+  step and the full `ChunkEvent.Load`-to-`LevelTickEvent.Post` wiring, both still covered by the
+  existing required GameTests end-to-end.
 - Self-review follow-up (comment 58652): the no-drop-on-melt fix (comment 58648) now has a real
   no-boot regression test after all. The melt/drop decision is extracted to a named,
   production-wired constant (`LayerMath.MELT_DROPS_RESOURCES = false`) that

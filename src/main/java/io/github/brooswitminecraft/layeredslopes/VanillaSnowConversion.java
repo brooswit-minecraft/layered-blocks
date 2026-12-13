@@ -17,6 +17,7 @@ import net.minecraft.world.level.block.SnowLayerBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.level.chunk.LevelChunkSection;
+import net.minecraft.world.level.chunk.PalettedContainer;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.neoforge.event.level.ChunkEvent;
 import net.neoforged.neoforge.event.level.LevelEvent;
@@ -136,25 +137,31 @@ import net.neoforged.neoforge.event.tick.LevelTickEvent;
  * real visit, was still picked up. John: "use a saved-state source ... not an assumption about
  * how soon weather or players can place snow" -- so the fix needed to go one step further.
  *
- * <p>The actual fix: {@link #snapshotSnowPositions} captures the EXACT set of positions holding
- * {@code Blocks.SNOW} -- not just which sections might be worth visiting -- ONCE, synchronously,
- * at {@link ChunkScanJob} construction time (i.e. inside {@link #onChunkLoad} itself, before the
- * job is even queued), still using the cheap, palette-only {@link LevelChunkSection#maybeHas}
- * check to skip an entire section's 16x16x16 read whenever that section's palette cannot contain
- * {@code Blocks.SNOW} at all. Any position not already in that list -- whether its section was
- * snow-free at construction or already had other snow -- is therefore NEVER examined by this job,
- * no matter what is placed into it afterward or how long this job waits queued behind others.
- * This is what actually closes the race, because the decision of WHAT to ever look at no longer
- * depends on WHEN this job happens to get serviced, or on any section-level granularity gap. The
- * real, expensive WRITE (converting an already-snapshotted position, via {@link
- * ChunkScanJob#workOneUnit}) stays fully deferred and budgeted, exactly one snapshotted position
- * per {@link SectionScanBudget} unit -- so the per-tick cost of the real mutation work is still
- * bounded by {@link #SECTIONS_PER_TICK} regardless of how many chunks are queued, while the
- * read-only snapshot pass is bounded by a fixed world constant (max build height) per chunk,
- * independent of queue depth, and triggers none of the block-update/lighting side effects the
- * write/mutation budget exists to spread across ticks -- the same reasoning already established
- * for reading the migration-pending attachment synchronously at this same point in {@code
- * onChunkLoad}.
+ * <p>An intermediate version of this fix (still real, still correct) had {@link
+ * #frozenCandidateSections}'s predecessor capture the EXACT set of positions holding {@code
+ * Blocks.SNOW} eagerly, synchronously, at construction -- closing the race completely, but
+ * reintroducing an unbounded-per-tick cost of its own (John, comment 58671): many {@code
+ * ChunkEvent.Load} firings can land in the same real tick (mass chunk loading), and each one's
+ * full 4096-position-per-section enumeration happened synchronously, outside {@link
+ * #SECTIONS_PER_TICK}'s budget entirely.
+ *
+ * <p>The actual, final fix: {@link #frozenCandidateSections} takes a cheap, independent COPY of
+ * each candidate section's own block storage ({@link PalettedContainer#copy()} -- a compact
+ * clone, not a position-by-position read) ONCE, synchronously, at {@link ChunkScanJob}
+ * construction time (i.e. inside {@link #onChunkLoad} itself, before the job is even queued),
+ * still using the cheap, palette-only {@link LevelChunkSection#maybeHas} check to skip an entire
+ * snow-free section. A copy, once taken, cannot reflect anything placed into the live chunk
+ * afterward, in that section or any other -- a true saved-state source, closing the race
+ * regardless of WHEN this job happens to get serviced. The real, expensive per-position
+ * EXPANSION (iterating a frozen section's 4096 local entries and converting whichever are {@code
+ * Blocks.SNOW}, via {@link #expandAndConvertFrozenSection}) stays fully deferred and budgeted,
+ * exactly one frozen section per {@link SectionScanBudget} unit -- so the per-tick cost of the
+ * real work is still bounded by {@link #SECTIONS_PER_TICK} regardless of how many chunks are
+ * queued, while the cheap COPY itself is bounded by a fixed world constant (max build height)
+ * per chunk, independent of queue depth, and triggers none of the block-update/lighting side
+ * effects the write/mutation budget exists to spread across ticks -- the same reasoning already
+ * established for reading the migration-pending attachment synchronously at this same point in
+ * {@code onChunkLoad}.
  *
  * <p>Writes go straight to {@link ChunkAccess#setBlockState}, not {@code Level#setBlock},
  * following {@code NetherFloorOverlayTerrain#writeBlock}'s already-established pattern in this
@@ -198,12 +205,12 @@ public final class VanillaSnowConversion {
     /**
      * {@link SectionScanBudget.ResumableJob#workOneUnit} calls spent per {@link
      * LevelTickEvent.Post} firing, across the WHOLE level's pending queue -- not per chunk. One
-     * unit is one already-snapshotted position's real write/convert (see {@link
+     * unit is one already-frozen section's real expansion+write (see {@link
      * ChunkScanJob}'s own doc); a stale job costs one unit too. {@link SectionScanBudget#runTick}
      * drains the front job before touching the next one -- fairness across queued jobs was
      * considered (comment 58663's first draft) and dropped: it only reduces how LONG a job waits
      * for ITS OWN budgeted work, it does not and cannot establish WHAT that work captures as
-     * "pre-existing" (see {@link #snapshotSnowPositions}'s own doc for the part that actually
+     * "pre-existing" (see {@link #frozenCandidateSections}'s own doc for the part that actually
      * does). 64 is comfortably more than one ordinary chunk's full section count (a vanilla build
      * range of -64..320 is 24 sections), so the common case -- a single freshly-loaded chunk --
      * still finishes in the same tick it was queued on, while a burst of many chunks loading at
@@ -264,30 +271,35 @@ public final class VanillaSnowConversion {
      * pre-existing snow (a fresh stack placed into that same section before its real visit was
      * still picked up). John's correction: fairness/narrower exclusions only reduce how likely or
      * how delayed a race is, they cannot establish correctness -- "use a saved-state source ...
-     * not an assumption about how soon weather or players can place snow". So the EXACT set of
-     * positions this job will EVER examine is captured once, eagerly, synchronously, at
-     * construction (i.e. inside {@code onChunkLoad}, before this job is even added to the queue
-     * -- see {@link #snapshotSnowPositions}): at that precise moment the chunk is still being
-     * loaded, not yet interactive, so nothing a player or weather system does can possibly have
-     * touched it yet. That list can only ever shrink what gets converted, never grow it -- ANY
-     * {@code Blocks.SNOW} placed into this chunk after construction, in any section, previously
-     * snow-free or not, is simply never in the list and is therefore NEVER examined by this job,
-     * no matter how long it sits queued or how many ticks its own budgeted work takes. The actual
-     * per-position WRITE (the only risky, {@code ChunkStatus.FULL}-sensitive part) stays fully
-     * deferred and budgeted, one snapshotted position per {@link #workOneUnit()} call.
+     * not an assumption about how soon weather or players can place snow".
+     *
+     * <p>John, comment 58671: a position-level fix that enumerates every one of a candidate
+     * section's 4096 positions eagerly, at construction, is itself unbounded per tick -- many
+     * {@code ChunkEvent.Load} firings can land in the same real tick (mass chunk loading), and
+     * each one's full enumeration happened synchronously, outside {@link #SECTIONS_PER_TICK}'s
+     * budget entirely. The actual, complete fix: at construction, take a cheap, independent COPY
+     * of each candidate section's own block storage ({@link LevelChunkSection#getStates()}{@code
+     * .copy()} -- a real, existing method; a compact clone of the section's palette/bit-storage,
+     * NOT a 4096-position read) via {@link #frozenCandidateSections}. That copy is a true
+     * saved-state source: once taken, it cannot reflect anything placed into the live chunk
+     * afterward, in that section or any other, so it is both race-free AND safe to expand later,
+     * incrementally. The actual, expensive per-position expansion -- iterating a frozen section
+     * copy's 4096 local entries and converting whichever are {@code Blocks.SNOW} -- stays fully
+     * deferred and budgeted, one frozen section per {@link #workOneUnit()} call, exactly the same
+     * per-tick cost model {@link #SECTIONS_PER_TICK} always had.
      */
     private static final class ChunkScanJob implements SectionScanBudget.ResumableJob {
         final ServerLevel level;
         final ChunkPos pos;
         private final ChunkAccess chunk;
-        private final List<BlockPos> snapshot;
+        private final List<FrozenSection> frozenSections;
         private int nextIndex;
 
         ChunkScanJob(ServerLevel level, ChunkPos pos, ChunkAccess chunk) {
             this.level = level;
             this.pos = pos;
             this.chunk = chunk;
-            this.snapshot = snapshotSnowPositions(chunk);
+            this.frozenSections = frozenCandidateSections(chunk);
         }
 
         /**
@@ -303,31 +315,29 @@ public final class VanillaSnowConversion {
         }
 
         /**
-         * Converts exactly one already-snapshotted position -- never reads or examines any OTHER
-         * position, so a fresh {@code Blocks.SNOW} placed anywhere in this chunk after
-         * construction (same section as an existing snapshotted position or not) is never picked
-         * up by this job. Defensively re-checks {@code Blocks.SNOW} right before writing (the
-         * pre-existing idempotency safety net -- harmless if something else already changed this
-         * exact position between snapshot and now).
+         * Expands and converts exactly one already-frozen section's worth of content -- never
+         * reads the live chunk for this, so a fresh {@code Blocks.SNOW} placed anywhere in this
+         * chunk after construction (same section as other frozen content or not) is never seen by
+         * this job at all.
          */
         @Override
         public void workOneUnit() {
-            if (nextIndex < snapshot.size()) {
-                convertIfSnow(chunk, snapshot.get(nextIndex));
+            if (nextIndex < frozenSections.size()) {
+                expandAndConvertFrozenSection(chunk, frozenSections.get(nextIndex));
                 nextIndex++;
             }
         }
 
         /**
-         * Only true once every snapshotted position has actually been converted. A job with an
-         * empty snapshot (a pre-existing chunk with no snow at all) is finished the moment it is
-         * first inspected by {@link SectionScanBudget#runTick} -- {@link #workOneUnit()} is a
-         * no-op for it, but it is still called once, so it costs exactly one budget unit like
-         * every other job, never a free pass.
+         * Only true once every frozen section has actually been expanded and converted. A job
+         * with no candidate sections at all (a pre-existing chunk with no snow) is finished the
+         * moment it is first inspected by {@link SectionScanBudget#runTick} -- {@link
+         * #workOneUnit()} is a no-op for it, but it is still called once, so it costs exactly one
+         * budget unit like every other job, never a free pass.
          */
         @Override
         public boolean isFinished() {
-            return nextIndex >= snapshot.size();
+            return nextIndex >= frozenSections.size();
         }
 
         /**
@@ -388,66 +398,90 @@ public final class VanillaSnowConversion {
     }
 
     /**
-     * MINECRAFT-635 (John, comments 58663/58665): captures, ONCE, at {@link ChunkScanJob}
-     * construction time (i.e. synchronously inside {@link #onChunkLoad}, before the job is even
-     * queued), the EXACT set of positions holding {@code Blocks.SNOW} right now -- not merely
-     * which sections might be worth visiting later. {@link LevelChunkSection#maybeHas} (a cheap,
-     * palette-only check) still skips an entire section's 16x16x16 read whenever that section's
-     * palette cannot contain {@code Blocks.SNOW} at all; only a section that might needs the real
-     * per-position read. Doing this eagerly, for the whole chunk, in one synchronous pass is safe
-     * and bounded by a fixed world constant (max build height), not by how many OTHER chunks
-     * happen to be loading -- the same "read-only, no side effects, no {@code ChunkStatus.FULL}
-     * risk" reasoning already established for reading the migration-pending attachment at this
-     * exact point in {@link #onChunkLoad}. At the precise moment this runs, the chunk is still
-     * being loaded, not yet interactive, so nothing a player or weather system does can possibly
-     * have touched it yet -- a true saved-state source, not a race against gameplay. Crucially,
-     * this captures exact POSITIONS, not just candidate sections: an earlier version of this
-     * round's fix only decided section candidacy eagerly and left per-position reads deferred,
-     * which still let a fresh stack placed into an already-candidate section (one with OTHER
-     * pre-existing snow) get picked up later -- John's correction (58665) is why this now captures
-     * the full position list up front instead. The real per-position WRITE stays fully deferred
-     * and budgeted, one snapshotted position per {@link SectionScanBudget} unit -- see {@link
-     * ChunkScanJob#workOneUnit}.
+     * A candidate section's index, paired with a cheap, independent copy of its block storage
+     * taken at capture time. Package-private, not {@code private}: {@code
+     * VanillaSnowConversionCaptureTest} constructs a real {@code ChunkAccess} (a {@code
+     * ProtoChunk}, buildable no-boot with a manually-registered fake biome -- confirmed by
+     * experiment, not assumed) and drives {@link #frozenCandidateSections} directly, inspecting
+     * {@link #states} to prove a capture is unaffected by a live mutation made after it was taken
+     * -- the real production capture method, not a fake stand-in (John, comment 58671).
      */
-    private static List<BlockPos> snapshotSnowPositions(ChunkAccess chunk) {
-        List<BlockPos> positions = new ArrayList<>();
-        ChunkPos chunkPos = chunk.getPos();
-        int minX = chunkPos.getMinBlockX();
-        int minZ = chunkPos.getMinBlockZ();
+    static final class FrozenSection {
+        final int sectionIndex;
+        final PalettedContainer<BlockState> states;
+
+        FrozenSection(int sectionIndex, PalettedContainer<BlockState> states) {
+            this.sectionIndex = sectionIndex;
+            this.states = states;
+        }
+    }
+
+    /**
+     * MINECRAFT-635 (John, comment 58671): captures, ONCE, at {@link ChunkScanJob} construction
+     * time (i.e. synchronously inside {@link #onChunkLoad}, before the job is even queued), a
+     * cheap, independent COPY of every candidate section's own block storage -- NOT an eager
+     * 4096-position enumeration. {@link LevelChunkSection#maybeHas} (a cheap, palette-only check)
+     * still skips an entire section whose palette cannot contain {@code Blocks.SNOW} at all;
+     * {@link PalettedContainer#copy} (a real, existing method -- a compact clone of the section's
+     * palette/bit-storage, not a position-by-position read) is what makes this both correct AND
+     * bounded: an earlier version of this fix enumerated exact positions eagerly here instead,
+     * which was correct but reintroduced unbounded per-tick cost (many {@code ChunkEvent.Load}
+     * firings landing in the same real tick, e.g. mass chunk loading, could each pay a full
+     * 4096-position read synchronously, outside {@link #SECTIONS_PER_TICK}'s budget entirely).
+     * This capture is bounded by a fixed world constant (max build height) worth of cheap copies,
+     * not by how many OTHER chunks happen to be loading, and triggers none of the side effects
+     * the write budget exists to bound. At the precise moment this runs, the chunk is still being
+     * loaded, not yet interactive, so nothing a player or weather system does can possibly have
+     * touched it yet -- a true saved-state source, not a race against gameplay. Once taken, a
+     * copy cannot reflect anything placed into the live chunk afterward, in that section or any
+     * other, so the actual expensive per-position expansion ({@link #expandAndConvertFrozenSection})
+     * stays fully deferred and budgeted, one frozen section per {@link SectionScanBudget} unit,
+     * with zero race risk no matter how many ticks it takes.
+     */
+    static List<FrozenSection> frozenCandidateSections(ChunkAccess chunk) {
+        List<FrozenSection> frozen = new ArrayList<>();
         int sectionsCount = chunk.getSectionsCount();
         for (int sectionIndex = 0; sectionIndex < sectionsCount; sectionIndex++) {
             LevelChunkSection section = chunk.getSection(sectionIndex);
             if (section == null || !section.maybeHas(state -> state.is(Blocks.SNOW))) {
                 continue;
             }
-            int baseY = SectionPos.sectionToBlockCoord(chunk.getSectionYFromSectionIndex(sectionIndex));
-            for (int x = minX; x < minX + 16; x++) {
-                for (int z = minZ; z < minZ + 16; z++) {
-                    for (int y = baseY; y < baseY + 16; y++) {
-                        BlockPos pos = new BlockPos(x, y, z);
-                        if (chunk.getBlockState(pos).is(Blocks.SNOW)) {
-                            positions.add(pos);
-                        }
+            frozen.add(new FrozenSection(sectionIndex, section.getStates().copy()));
+        }
+        return frozen;
+    }
+
+    /**
+     * The real, expensive, per-tick-budgeted work: expands one already-frozen section's 4096
+     * local entries and converts whichever are {@code Blocks.SNOW} -- reading only from the
+     * frozen copy, never the live chunk, so nothing placed into this section (or any other) after
+     * capture is ever seen. Writes still go to the real, live chunk, at the section's real
+     * absolute position.
+     */
+    private static void expandAndConvertFrozenSection(ChunkAccess chunk, FrozenSection frozenSection) {
+        int baseY = SectionPos.sectionToBlockCoord(chunk.getSectionYFromSectionIndex(frozenSection.sectionIndex));
+        ChunkPos chunkPos = chunk.getPos();
+        int minX = chunkPos.getMinBlockX();
+        int minZ = chunkPos.getMinBlockZ();
+        BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+        for (int lx = 0; lx < 16; lx++) {
+            for (int lz = 0; lz < 16; lz++) {
+                for (int ly = 0; ly < 16; ly++) {
+                    BlockState frozenState = frozenSection.states.get(lx, ly, lz);
+                    if (!frozenState.is(Blocks.SNOW)) {
+                        continue;
                     }
+                    int vanillaLayers = frozenState.getValue(SnowLayerBlock.LAYERS);
+                    int mappedLayers = LayerMath.fromVanillaSnowLayers(vanillaLayers);
+                    BlockState converted = LayeredSlopesMod.LAYERED_SNOW_BLOCK.get().defaultBlockState()
+                            .setValue(LayeredBlock.ANCHOR, Anchor.FLOOR)
+                            .setValue(LayeredSnowBlock.MIGRATED, true)
+                            .setValue(LayeredBlock.LAYERS, mappedLayers);
+                    pos.set(minX + lx, baseY + ly, minZ + lz);
+                    chunk.setBlockState(pos, converted, false);
                 }
             }
         }
-        return positions;
-    }
-
-    /** Converts exactly this one position, if (and only if) it is still real vanilla thin snow right now. */
-    private static void convertIfSnow(ChunkAccess chunk, BlockPos pos) {
-        BlockState state = chunk.getBlockState(pos);
-        if (!state.is(Blocks.SNOW)) {
-            return;
-        }
-        int vanillaLayers = state.getValue(SnowLayerBlock.LAYERS);
-        int mappedLayers = LayerMath.fromVanillaSnowLayers(vanillaLayers);
-        BlockState converted = LayeredSlopesMod.LAYERED_SNOW_BLOCK.get().defaultBlockState()
-                .setValue(LayeredBlock.ANCHOR, Anchor.FLOOR)
-                .setValue(LayeredSnowBlock.MIGRATED, true)
-                .setValue(LayeredBlock.LAYERS, mappedLayers);
-        chunk.setBlockState(pos, converted, false);
     }
 
     /**
@@ -455,14 +489,14 @@ public final class VanillaSnowConversion {
      * tests that want to exercise the conversion without going through the deferred/bounded
      * tick-queue path, and safe to call repeatedly on the same chunk (once converted, a cell is no
      * longer {@code Blocks.SNOW}, so a later call simply finds nothing left to do). The real
-     * production path ({@link #onLevelTick}/{@link #runTick}) uses {@link #snapshotSnowPositions}
-     * instead, with the exact position list captured once at {@link ChunkScanJob} construction
-     * and the real write work bounded by {@link #SECTIONS_PER_TICK} and resumable across ticks --
-     * see this class's own Javadoc.
+     * production path ({@link #onLevelTick}/{@link #runTick}) uses {@link #frozenCandidateSections}
+     * instead, with the frozen copies captured once at {@link ChunkScanJob} construction and the
+     * real expansion/write work bounded by {@link #SECTIONS_PER_TICK} and resumable across ticks
+     * -- see this class's own Javadoc.
      */
     static void convertChunk(ChunkAccess chunk) {
-        for (BlockPos pos : snapshotSnowPositions(chunk)) {
-            convertIfSnow(chunk, pos);
+        for (FrozenSection frozenSection : frozenCandidateSections(chunk)) {
+            expandAndConvertFrozenSection(chunk, frozenSection);
         }
     }
 }
