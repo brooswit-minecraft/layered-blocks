@@ -208,6 +208,64 @@ public final class VanillaSnowConversionGameTests {
         helper.succeed();
     }
 
+    /**
+     * John, comment 58660 (source review): the budgeted multi-tick scan must not pick up snow
+     * placed into this SAME chunk after its job's one-time snapshot was taken, no matter which
+     * not-yet-converted position it lands in or how many more ticks the job takes to finish.
+     * Drives the real scheduler ({@link VanillaSnowConversion#runTick}) with an explicit tiny
+     * budget (1) instead of the production {@code SECTIONS_PER_TICK}, so this deterministically
+     * forces the job to span multiple ticks with just two pre-existing snow positions, rather
+     * than needing dozens of real blocks to naturally exceed the production budget.
+     */
+    @GameTest(template = "flat_platform")
+    public static void snowPlacedWhileAChunksScanIsStillInProgressStaysVanilla(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        BlockPos existingOne = new BlockPos(1, 1, 1);
+        BlockPos existingTwo = new BlockPos(2, 1, 1);
+        BlockPos midScanNew = new BlockPos(3, 1, 1);
+
+        helper.setBlock(existingOne.below(), Blocks.STONE.defaultBlockState());
+        helper.setBlock(existingTwo.below(), Blocks.STONE.defaultBlockState());
+        helper.setBlock(midScanNew.below(), Blocks.STONE.defaultBlockState());
+        helper.setBlock(existingOne, vanillaSnow(3));
+        helper.setBlock(existingTwo, vanillaSnow(5));
+        // midScanNew starts as air -- genuinely absent at the moment the job's snapshot is taken.
+
+        ChunkAccess chunk = level.getChunk(helper.absolutePos(existingOne));
+        resetMigrationPending(chunk);
+        NeoForge.EVENT_BUS.post(new ChunkEvent.Load(chunk, false));
+
+        // Tick 1, budget 1: takes the whole-chunk snapshot (existingOne + existingTwo, in that
+        // scan order) and converts the snapshot's first entry. The job is NOT finished yet.
+        VanillaSnowConversion.runTick(level, 1);
+
+        // While the job is still mid-scan (its snapshot already taken, but not every entry
+        // converted, so not yet sealed), place NEW vanilla snow at a position that was air --
+        // never snow -- at snapshot time.
+        helper.setBlock(midScanNew, vanillaSnow(4));
+
+        // Keep ticking with the same tiny budget until the job actually finishes and seals.
+        for (int i = 0; i < 20 && chunk.getData(LayeredSlopesAttachments.VANILLA_SNOW_MIGRATION_PENDING.get()); i++) {
+            VanillaSnowConversion.runTick(level, 1);
+        }
+        helper.assertTrue(!chunk.getData(LayeredSlopesAttachments.VANILLA_SNOW_MIGRATION_PENDING.get()),
+                "the chunk's scan job must have actually finished and sealed within 20 budget-1 ticks");
+
+        BlockState firstResult = helper.getBlockState(existingOne);
+        helper.assertTrue(firstResult.is(LayeredSlopesMod.LAYERED_SNOW_BLOCK.get()) && firstResult.getValue(LayeredBlock.LAYERS) == 6,
+                "pre-existing snow present at snapshot time must still convert, got " + firstResult);
+        BlockState secondResult = helper.getBlockState(existingTwo);
+        helper.assertTrue(secondResult.is(LayeredSlopesMod.LAYERED_SNOW_BLOCK.get()) && secondResult.getValue(LayeredBlock.LAYERS) == 10,
+                "pre-existing snow present at snapshot time must still convert, got " + secondResult);
+
+        BlockState midScanResult = helper.getBlockState(midScanNew);
+        helper.assertTrue(midScanResult.is(Blocks.SNOW),
+                "snow placed after this chunk's scan snapshot was taken must stay vanilla forever for this job, "
+                        + "even though it landed in the same pending chunk, got " + midScanResult);
+
+        helper.succeed();
+    }
+
     /*
      * MINECRAFT-635 (self-review, comment 58581/58582): a GameTest proving the tagged-invalid-
      * support branch of LayeredSnowBlock#survivesOn (migrated snow on minecraft:ice must break)

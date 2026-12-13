@@ -25,14 +25,15 @@ class RuntimeEvidenceError(ValueError):
     """The GameTest log cannot prove a complete, non-trivial run."""
 
 
-EXPECTED_REQUIRED_TEST_COUNT = 9  # MINECRAFT-635 (self-review, comment 58581/58582): John's "no
-# new boot gate" instruction (58570, 58572) is absolute -- a tagged-invalid-support GameTest was
-# tried in an earlier round and reverted, since this harness has no way to run a test without it
-# counting toward the required gate (confirmed: neither `required = false` nor `manualOnly = true`
-# excludes a test from runGameTestServer's own count). That coverage now lives in the disposable
-# playtest fixture instead. The two new-chunk-exclusion GameTests from an earlier round were
-# likewise removed outright; their coverage moved to VanillaSnowConversionTest/
-# SectionScanBudgetTest's no-boot tests instead.
+EXPECTED_REQUIRED_TEST_COUNT = 10  # MINECRAFT-635 (John, comment 58660): +1,
+# snowPlacedWhileAChunksScanIsStillInProgressStaysVanilla, proving the budgeted multi-tick scan
+# does not pick up snow placed into a still-pending chunk's unvisited part. Genuinely not
+# expressible no-boot (needs a real ChunkAccess/ServerLevel and the real scheduler across several
+# ticks), and John's comment this round does not repeat the earlier "no new boot gate" instruction
+# (that was specific to the melt-fix/tag-branch rounds) -- so unlike the tagged-invalid-support
+# GameTest tried and reverted in an earlier round (self-review 58581/58582), this one stays.
+# The two new-chunk-exclusion GameTests from an even earlier round were removed outright; their
+# coverage moved to VanillaSnowConversionTest/SectionScanBudgetTest's no-boot tests instead.
 
 
 def verify_runtime_log(log_text):

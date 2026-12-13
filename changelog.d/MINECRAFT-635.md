@@ -40,6 +40,23 @@ bump: minor
   predicate; a hand-crafted stack is unaffected.
 
 ### Fixed
+- John's source review (comment 58660): the budgeted multi-tick scan read a section's LIVE block
+  state only when that section's own turn in the shared per-tick budget finally came up -- not at
+  the moment the chunk's job was first queued. When many chunks compete for the same budget, one
+  chunk's own scan can be spread across several ticks while the chunk sits fully loaded and
+  interactive, so any `minecraft:snow` placed into a not-yet-visited part of that same chunk
+  during that window got swept up too, once the scan finally got there -- the same "future
+  snowfall must stay out of this task" violation as the new-chunk-exclusion fix below, just at
+  finer, within-one-chunk's-own-multi-tick-scan granularity. A chunk's job now takes a one-time,
+  read-only snapshot of every exact position holding `minecraft:snow` the first time it is
+  serviced, and the budgeted work converts only from that frozen list -- never re-reading a
+  not-yet-converted position's live state. Snow placed anywhere in that chunk after the snapshot
+  is simply never in the list and is never touched by that job, regardless of which position it
+  lands in or how many more ticks the job takes to finish. Taking the whole-chunk snapshot eagerly
+  does not reintroduce the unbounded-per-tick cost the original fix (comment 58570) addressed:
+  that concern scaled with how many OTHER chunks competed for the same tick's budget, whereas one
+  chunk's own read cost is bounded by a fixed world constant (max build height), and reads trigger
+  none of the side effects the write/mutation budget exists to spread across ticks.
 - Tayne's disposable playtest (comment 58648): melt previously dropped `layered_snow_block` items
   (8, for a 4-layer migrated stack that melted). Real vanilla snow melts with no drop at all --
   `SnowLayerBlock#randomTick` also calls `dropResources` unconditionally, but vanilla snow's own
@@ -85,6 +102,17 @@ bump: minor
   not accumulate an entry per level that has ever unloaded.
 
 ### Testing
+- The Minecraft-boot GameTest suite grows from 9 to **10** required cases this round (John,
+  comment 58660): `snowPlacedWhileAChunksScanIsStillInProgressStaysVanilla` drives the real
+  scheduler (`VanillaSnowConversion.runTick`, now factored out of `onLevelTick` so a test can pass
+  an explicit small budget instead of the production constant) with a deliberately tiny budget to
+  deterministically force a chunk's own scan across multiple ticks with just two snow positions,
+  places new vanilla snow into the same chunk's not-yet-converted part mid-scan, and confirms it
+  stays vanilla forever while the pre-existing positions still convert correctly. Genuinely not
+  expressible no-boot (needs a real `ChunkAccess`/`ServerLevel` and the real multi-tick
+  scheduler); John's comment this round does not repeat the earlier "no new boot gate"
+  instruction (specific to the melt-fix/tag-branch rounds), so unlike the tagged-invalid-support
+  GameTest tried and reverted earlier (self-review 58581/58582), this one stays.
 - Self-review follow-up (comment 58652): the no-drop-on-melt fix (comment 58648) now has a real
   no-boot regression test after all. The melt/drop decision is extracted to a named,
   production-wired constant (`LayerMath.MELT_DROPS_RESOURCES = false`) that
