@@ -26,10 +26,10 @@ import java.util.function.Consumer;
  * LONG a job waits for its own service, it does not and cannot establish WHAT that service
  * captures as "pre-existing" -- with enough competing jobs, or just unlucky scheduling, a job's
  * first real read could still happen arbitrarily late relative to when new content could have
- * appeared, no matter how fairly the budget is split. The actual fix for comment 58663 is in
- * {@code VanillaSnowConversion.ChunkScanJob}/{@code candidateSectionIndices} instead: deciding
- * WHAT a job will ever examine synchronously at construction time, so it no longer depends on
- * WHEN that job happens to be serviced at all -- see that class's own doc. This scheduler stays
+ * appeared, no matter how fairly the budget is split. The actual fix for comment 58663/58665 is
+ * in {@code VanillaSnowConversion.ChunkScanJob}/{@code snapshotSnowPositions} instead: capturing
+ * the EXACT positions a job will ever examine synchronously at construction time, so it no
+ * longer depends on WHEN that job happens to be serviced at all -- see that class's own doc. This scheduler stays
  * the simple, original drain-the-front-job-first algorithm; its only job is bounding how much
  * WORK happens per tick, never establishing correctness of WHAT gets captured.
  */

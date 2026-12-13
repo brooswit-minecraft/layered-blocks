@@ -127,19 +127,30 @@ import net.neoforged.neoforge.event.tick.LevelTickEvent;
  * tick -- reads need to stay budgeted/spread just like writes, not become an unbounded lump sum
  * per chunk.
  *
- * <p>The actual fix: {@link #candidateSectionIndices} decides, ONCE, which section indices a
- * {@link ChunkScanJob} will EVER examine -- synchronously, at construction time (i.e. inside
- * {@link #onChunkLoad} itself, not deferred to any later tick), using only the cheap,
- * palette-only {@link LevelChunkSection#maybeHas} check (never a 4096-position read). A section
- * with no snow at that construction moment is never a candidate and is therefore NEVER examined
- * by this job again, no matter what is placed into it afterward or how long this job waits queued
- * behind others -- this is what actually closes the race, because the decision of WHAT to ever
- * look at no longer depends on WHEN this job happens to get serviced. The real, expensive work
- * (reading and converting a candidate section's actual positions, via {@link
- * #scanAndConvertSection}) stays fully deferred and budgeted, exactly one already-decided
- * candidate section per {@link SectionScanBudget} unit -- so the per-tick cost of the real work is
- * still bounded by {@link #SECTIONS_PER_TICK} regardless of how many chunks are queued, while the
- * cheap candidate CHECK is bounded by a fixed world constant (max build height) per chunk,
+ * <p><b>John's further correction (comment 58665): deciding only section CANDIDACY eagerly was
+ * still not enough.</b> The first attempt at this round's fix decided, at construction time,
+ * only WHICH SECTIONS a job would ever examine (via the cheap palette check), leaving the real
+ * per-POSITION read deferred to whenever that section's budgeted turn came up -- closing the race
+ * for a section that was snow-free at construction, but NOT for one that already had other
+ * pre-existing snow: a fresh stack placed into that same already-candidate section, before its
+ * real visit, was still picked up. John: "use a saved-state source ... not an assumption about
+ * how soon weather or players can place snow" -- so the fix needed to go one step further.
+ *
+ * <p>The actual fix: {@link #snapshotSnowPositions} captures the EXACT set of positions holding
+ * {@code Blocks.SNOW} -- not just which sections might be worth visiting -- ONCE, synchronously,
+ * at {@link ChunkScanJob} construction time (i.e. inside {@link #onChunkLoad} itself, before the
+ * job is even queued), still using the cheap, palette-only {@link LevelChunkSection#maybeHas}
+ * check to skip an entire section's 16x16x16 read whenever that section's palette cannot contain
+ * {@code Blocks.SNOW} at all. Any position not already in that list -- whether its section was
+ * snow-free at construction or already had other snow -- is therefore NEVER examined by this job,
+ * no matter what is placed into it afterward or how long this job waits queued behind others.
+ * This is what actually closes the race, because the decision of WHAT to ever look at no longer
+ * depends on WHEN this job happens to get serviced, or on any section-level granularity gap. The
+ * real, expensive WRITE (converting an already-snapshotted position, via {@link
+ * ChunkScanJob#workOneUnit}) stays fully deferred and budgeted, exactly one snapshotted position
+ * per {@link SectionScanBudget} unit -- so the per-tick cost of the real mutation work is still
+ * bounded by {@link #SECTIONS_PER_TICK} regardless of how many chunks are queued, while the
+ * read-only snapshot pass is bounded by a fixed world constant (max build height) per chunk,
  * independent of queue depth, and triggers none of the block-update/lighting side effects the
  * write/mutation budget exists to spread across ticks -- the same reasoning already established
  * for reading the migration-pending attachment synchronously at this same point in {@code
@@ -187,12 +198,12 @@ public final class VanillaSnowConversion {
     /**
      * {@link SectionScanBudget.ResumableJob#workOneUnit} calls spent per {@link
      * LevelTickEvent.Post} firing, across the WHOLE level's pending queue -- not per chunk. One
-     * unit is one already-decided candidate section's real read+convert (see {@link
+     * unit is one already-snapshotted position's real write/convert (see {@link
      * ChunkScanJob}'s own doc); a stale job costs one unit too. {@link SectionScanBudget#runTick}
      * drains the front job before touching the next one -- fairness across queued jobs was
      * considered (comment 58663's first draft) and dropped: it only reduces how LONG a job waits
      * for ITS OWN budgeted work, it does not and cannot establish WHAT that work captures as
-     * "pre-existing" (see {@link #candidateSectionIndices}'s own doc for the part that actually
+     * "pre-existing" (see {@link #snapshotSnowPositions}'s own doc for the part that actually
      * does). 64 is comfortably more than one ordinary chunk's full section count (a vanilla build
      * range of -64..320 is 24 sections), so the common case -- a single freshly-loaded chunk --
      * still finishes in the same tick it was queued on, while a burst of many chunks loading at
@@ -246,29 +257,37 @@ public final class VanillaSnowConversion {
      * {@link #runTick} and the no-boot {@code SectionScanBudgetTest} drive the exact same shared
      * algorithm (John, comment 58572: "drive the real scheduler").
      *
-     * <p>John, comment 58663: WHICH sections this job will ever examine is decided once, eagerly,
-     * at construction (i.e. at {@code onChunkLoad} time, synchronously -- see
-     * {@link #candidateSectionIndices}), not lazily on first service. That set can only ever
-     * shrink what gets converted, never grow it: a section with no snow at construction time is
-     * never a candidate and is therefore NEVER examined by this job again, no matter what gets
-     * placed into it afterward or how long this job sits queued behind others before its first
-     * real unit of work. Determining candidates is a cheap, palette-only check per section (see
-     * {@link #candidateSectionIndices}'s own doc for why that is safe and bounded to do eagerly,
-     * unlike the actual per-position read+convert, which stays fully deferred and budgeted, one
-     * candidate section per {@link #workOneUnit()} call.
+     * <p>John, comments 58663/58665: an earlier version of this round's fix decided only WHICH
+     * SECTIONS to examine at construction time, leaving the exact positions within an
+     * already-candidate section to be read live, later, whenever that section's budgeted turn
+     * came up -- closing the race for a snow-free section, but NOT for one that already had other
+     * pre-existing snow (a fresh stack placed into that same section before its real visit was
+     * still picked up). John's correction: fairness/narrower exclusions only reduce how likely or
+     * how delayed a race is, they cannot establish correctness -- "use a saved-state source ...
+     * not an assumption about how soon weather or players can place snow". So the EXACT set of
+     * positions this job will EVER examine is captured once, eagerly, synchronously, at
+     * construction (i.e. inside {@code onChunkLoad}, before this job is even added to the queue
+     * -- see {@link #snapshotSnowPositions}): at that precise moment the chunk is still being
+     * loaded, not yet interactive, so nothing a player or weather system does can possibly have
+     * touched it yet. That list can only ever shrink what gets converted, never grow it -- ANY
+     * {@code Blocks.SNOW} placed into this chunk after construction, in any section, previously
+     * snow-free or not, is simply never in the list and is therefore NEVER examined by this job,
+     * no matter how long it sits queued or how many ticks its own budgeted work takes. The actual
+     * per-position WRITE (the only risky, {@code ChunkStatus.FULL}-sensitive part) stays fully
+     * deferred and budgeted, one snapshotted position per {@link #workOneUnit()} call.
      */
     private static final class ChunkScanJob implements SectionScanBudget.ResumableJob {
         final ServerLevel level;
         final ChunkPos pos;
         private final ChunkAccess chunk;
-        private final int[] candidateSectionIndices;
-        private int nextCandidate;
+        private final List<BlockPos> snapshot;
+        private int nextIndex;
 
         ChunkScanJob(ServerLevel level, ChunkPos pos, ChunkAccess chunk) {
             this.level = level;
             this.pos = pos;
             this.chunk = chunk;
-            this.candidateSectionIndices = candidateSectionIndices(chunk);
+            this.snapshot = snapshotSnowPositions(chunk);
         }
 
         /**
@@ -284,40 +303,37 @@ public final class VanillaSnowConversion {
         }
 
         /**
-         * Reads and converts exactly one already-decided candidate section's real, live content
-         * -- never a section outside {@link #candidateSectionIndices}, since that list was fixed
-         * at construction and never grows. A fresh {@code Blocks.SNOW} placed into a section that
-         * was NOT a candidate at construction time is therefore never examined by this job at all,
-         * regardless of how many ticks this job's own scan takes to finish. (A fresh stack placed
-         * into a section that WAS already a candidate, because it had other pre-existing snow,
-         * can still be picked up if this section's real visit happens after that placement --
-         * narrower than the construction-time exclusion above, but not the scenario this fix
-         * targets.)
+         * Converts exactly one already-snapshotted position -- never reads or examines any OTHER
+         * position, so a fresh {@code Blocks.SNOW} placed anywhere in this chunk after
+         * construction (same section as an existing snapshotted position or not) is never picked
+         * up by this job. Defensively re-checks {@code Blocks.SNOW} right before writing (the
+         * pre-existing idempotency safety net -- harmless if something else already changed this
+         * exact position between snapshot and now).
          */
         @Override
         public void workOneUnit() {
-            if (nextCandidate < candidateSectionIndices.length) {
-                scanAndConvertSection(chunk, candidateSectionIndices[nextCandidate]);
-                nextCandidate++;
+            if (nextIndex < snapshot.size()) {
+                convertIfSnow(chunk, snapshot.get(nextIndex));
+                nextIndex++;
             }
         }
 
         /**
-         * Only true once every candidate section has actually been visited. A job with zero
-         * candidates (a pre-existing chunk with no snow at all) is finished the moment it is first
-         * inspected by {@link SectionScanBudget#runTick} -- {@link #workOneUnit()} is a no-op for
-         * it, but it is still called once, so it costs exactly one budget unit like every other
-         * job, never a free pass.
+         * Only true once every snapshotted position has actually been converted. A job with an
+         * empty snapshot (a pre-existing chunk with no snow at all) is finished the moment it is
+         * first inspected by {@link SectionScanBudget#runTick} -- {@link #workOneUnit()} is a
+         * no-op for it, but it is still called once, so it costs exactly one budget unit like
+         * every other job, never a free pass.
          */
         @Override
         public boolean isFinished() {
-            return nextCandidate >= candidateSectionIndices.length;
+            return nextIndex >= snapshot.size();
         }
 
         /**
          * Durably seals this chunk's migration decision. Called by {@link #onLevelTick} only once
          * {@link #isFinished()} is true -- sealing any earlier would permanently skip whatever
-         * candidate sections hadn't been visited yet.
+         * snapshotted positions hadn't been converted yet.
          */
         void seal() {
             chunk.setData(LayeredSlopesAttachments.VANILLA_SNOW_MIGRATION_PENDING.get(), false);
@@ -372,63 +388,51 @@ public final class VanillaSnowConversion {
     }
 
     /**
-     * MINECRAFT-635 (John, comment 58663): decides, ONCE, at {@link ChunkScanJob} construction
-     * time (i.e. synchronously inside {@link #onChunkLoad}), which section indices this job will
-     * EVER examine. This is a cheap, palette-only check per section ({@link
-     * LevelChunkSection#maybeHas}) -- it never iterates a section's 4096 positions, so doing it
-     * eagerly, for the whole chunk, in one synchronous pass is safe and bounded by a fixed world
-     * constant (max build height), not by how many OTHER chunks happen to be loading -- the same
-     * "read-only, no side effects, no `ChunkStatus.FULL` risk" reasoning already established for
-     * reading the migration-pending attachment at this exact point in {@link #onChunkLoad}. A
-     * section with no snow at THIS moment is simply never in the returned list and can therefore
-     * never be visited by {@link ChunkScanJob#workOneUnit()} later, no matter what gets placed
-     * into it afterward or how long this job waits queued behind others -- this is what actually
-     * closes the race comment 58663 found in the previous round's design (there, the decision of
-     * WHAT to examine was made lazily, on first service, which could be arbitrarily delayed behind
-     * other queued jobs). The real per-position read+write for each decided candidate section
-     * stays fully deferred and budgeted, one section per {@link SectionScanBudget} unit -- see
-     * {@link #scanAndConvertSection}.
+     * MINECRAFT-635 (John, comments 58663/58665): captures, ONCE, at {@link ChunkScanJob}
+     * construction time (i.e. synchronously inside {@link #onChunkLoad}, before the job is even
+     * queued), the EXACT set of positions holding {@code Blocks.SNOW} right now -- not merely
+     * which sections might be worth visiting later. {@link LevelChunkSection#maybeHas} (a cheap,
+     * palette-only check) still skips an entire section's 16x16x16 read whenever that section's
+     * palette cannot contain {@code Blocks.SNOW} at all; only a section that might needs the real
+     * per-position read. Doing this eagerly, for the whole chunk, in one synchronous pass is safe
+     * and bounded by a fixed world constant (max build height), not by how many OTHER chunks
+     * happen to be loading -- the same "read-only, no side effects, no {@code ChunkStatus.FULL}
+     * risk" reasoning already established for reading the migration-pending attachment at this
+     * exact point in {@link #onChunkLoad}. At the precise moment this runs, the chunk is still
+     * being loaded, not yet interactive, so nothing a player or weather system does can possibly
+     * have touched it yet -- a true saved-state source, not a race against gameplay. Crucially,
+     * this captures exact POSITIONS, not just candidate sections: an earlier version of this
+     * round's fix only decided section candidacy eagerly and left per-position reads deferred,
+     * which still let a fresh stack placed into an already-candidate section (one with OTHER
+     * pre-existing snow) get picked up later -- John's correction (58665) is why this now captures
+     * the full position list up front instead. The real per-position WRITE stays fully deferred
+     * and budgeted, one snapshotted position per {@link SectionScanBudget} unit -- see {@link
+     * ChunkScanJob#workOneUnit}.
      */
-    private static int[] candidateSectionIndices(ChunkAccess chunk) {
-        int sectionsCount = chunk.getSectionsCount();
-        List<Integer> candidates = new ArrayList<>();
-        for (int sectionIndex = 0; sectionIndex < sectionsCount; sectionIndex++) {
-            LevelChunkSection section = chunk.getSection(sectionIndex);
-            if (section != null && section.maybeHas(state -> state.is(Blocks.SNOW))) {
-                candidates.add(sectionIndex);
-            }
-        }
-        int[] result = new int[candidates.size()];
-        for (int i = 0; i < result.length; i++) {
-            result[i] = candidates.get(i);
-        }
-        return result;
-    }
-
-    /**
-     * The real, bounded, per-tick-budgeted work: reads and converts every {@code Blocks.SNOW}
-     * position actually inside this one already-decided candidate section, live, right now.
-     * Never reads a different section or a different chunk. A fresh stack placed into THIS same
-     * section after it was flagged a candidate (because it already had other pre-existing snow)
-     * can still be picked up here if this section's real visit happens after that placement --
-     * see {@link #candidateSectionIndices}'s own doc for why that narrower residual case is not
-     * what this round's fix targets (a fresh stack in a PREVIOUSLY SNOW-FREE section is excluded
-     * unconditionally, since that section is never a candidate at all).
-     */
-    private static void scanAndConvertSection(ChunkAccess chunk, int sectionIndex) {
-        int baseY = SectionPos.sectionToBlockCoord(chunk.getSectionYFromSectionIndex(sectionIndex));
+    private static List<BlockPos> snapshotSnowPositions(ChunkAccess chunk) {
+        List<BlockPos> positions = new ArrayList<>();
         ChunkPos chunkPos = chunk.getPos();
         int minX = chunkPos.getMinBlockX();
         int minZ = chunkPos.getMinBlockZ();
-        BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
-        for (int x = minX; x < minX + 16; x++) {
-            for (int z = minZ; z < minZ + 16; z++) {
-                for (int y = baseY; y < baseY + 16; y++) {
-                    pos.set(x, y, z);
-                    convertIfSnow(chunk, pos);
+        int sectionsCount = chunk.getSectionsCount();
+        for (int sectionIndex = 0; sectionIndex < sectionsCount; sectionIndex++) {
+            LevelChunkSection section = chunk.getSection(sectionIndex);
+            if (section == null || !section.maybeHas(state -> state.is(Blocks.SNOW))) {
+                continue;
+            }
+            int baseY = SectionPos.sectionToBlockCoord(chunk.getSectionYFromSectionIndex(sectionIndex));
+            for (int x = minX; x < minX + 16; x++) {
+                for (int z = minZ; z < minZ + 16; z++) {
+                    for (int y = baseY; y < baseY + 16; y++) {
+                        BlockPos pos = new BlockPos(x, y, z);
+                        if (chunk.getBlockState(pos).is(Blocks.SNOW)) {
+                            positions.add(pos);
+                        }
+                    }
                 }
             }
         }
+        return positions;
     }
 
     /** Converts exactly this one position, if (and only if) it is still real vanilla thin snow right now. */
@@ -451,14 +455,14 @@ public final class VanillaSnowConversion {
      * tests that want to exercise the conversion without going through the deferred/bounded
      * tick-queue path, and safe to call repeatedly on the same chunk (once converted, a cell is no
      * longer {@code Blocks.SNOW}, so a later call simply finds nothing left to do). The real
-     * production path ({@link #onLevelTick}/{@link #runTick}) uses {@link
-     * #candidateSectionIndices}/{@link #scanAndConvertSection} instead, with section candidates
-     * decided once at {@link ChunkScanJob} construction and the real work bounded by {@link
-     * #SECTIONS_PER_TICK} and resumable across ticks -- see this class's own Javadoc.
+     * production path ({@link #onLevelTick}/{@link #runTick}) uses {@link #snapshotSnowPositions}
+     * instead, with the exact position list captured once at {@link ChunkScanJob} construction
+     * and the real write work bounded by {@link #SECTIONS_PER_TICK} and resumable across ticks --
+     * see this class's own Javadoc.
      */
     static void convertChunk(ChunkAccess chunk) {
-        for (int sectionIndex : candidateSectionIndices(chunk)) {
-            scanAndConvertSection(chunk, sectionIndex);
+        for (BlockPos pos : snapshotSnowPositions(chunk)) {
+            convertIfSnow(chunk, pos);
         }
     }
 }

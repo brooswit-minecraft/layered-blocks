@@ -209,46 +209,57 @@ public final class VanillaSnowConversionGameTests {
     }
 
     /**
-     * John, comment 58660 (source review), then 58663: snow placed into THIS SAME chunk after its
-     * job was constructed must never be swept up, no matter how many ticks the job's own
-     * processing takes. The fix (comment 58663) decides WHICH sections a job will ever examine
-     * ONCE, synchronously, at construction (i.e. at {@code ChunkEvent.Load} time) -- so the
-     * decisive moment is construction, not "whichever tick happens to service this section". This
-     * test places the new snow in a DIFFERENT SECTION (a different Y range) from the pre-existing
-     * snow, specifically because that section genuinely has no snow at construction time and can
-     * therefore never become a candidate at all -- the narrower residual case (new snow added to a
-     * section that already had OTHER pre-existing snow, and is therefore already a candidate) is
-     * not what this fix targets; see {@code VanillaSnowConversion.candidateSectionIndices}'s own
-     * doc.
+     * John, comment 58660 (source review), then 58663, then 58665: snow placed into THIS SAME
+     * chunk after its job was constructed must never be swept up, no matter how many ticks the
+     * job's own processing takes, and regardless of whether it lands in a section that already
+     * had other pre-existing snow or one that was entirely snow-free. An intermediate version of
+     * this fix only decided section CANDIDACY eagerly at construction, leaving per-position reads
+     * within an already-candidate section deferred -- which closed the snow-free-section case but
+     * NOT the same-section case (new snow added next to other pre-existing snow in a section
+     * already flagged a candidate could still be picked up later). John's correction (58665): a
+     * "saved-state source" is needed, not a narrower exclusion that merely reduces how likely the
+     * race is. The actual fix ({@code VanillaSnowConversion.snapshotSnowPositions}) captures the
+     * EXACT set of positions holding snow, synchronously, at construction (i.e. at {@code
+     * ChunkEvent.Load} time) -- so BOTH cases below are closed by the same mechanism, not two
+     * different ones.
      */
     @GameTest(template = "flat_platform")
-    public static void snowPlacedInASectionNeverFlaggedACandidateStaysVanillaForever(GameTestHelper helper) {
+    public static void snowPlacedAfterThisChunksJobWasConstructedStaysVanillaForever(GameTestHelper helper) {
         ServerLevel level = helper.getLevel();
         BlockPos existingOne = new BlockPos(1, 1, 1);
         BlockPos existingTwo = new BlockPos(2, 1, 1);
+        // Same section as existingOne/existingTwo -- already a "candidate" (if candidacy were
+        // decided at section granularity) purely because of the OTHER pre-existing snow next to
+        // it. This is the case the intermediate (candidate-sections-only) fix did NOT close.
+        BlockPos sameSectionLater = new BlockPos(3, 1, 1);
 
         helper.setBlock(existingOne.below(), Blocks.STONE.defaultBlockState());
         helper.setBlock(existingTwo.below(), Blocks.STONE.defaultBlockState());
+        helper.setBlock(sameSectionLater.below(), Blocks.STONE.defaultBlockState());
         helper.setBlock(existingOne, vanillaSnow(3));
         helper.setBlock(existingTwo, vanillaSnow(5));
+        // sameSectionLater starts as air -- genuinely absent at the moment this chunk's job is
+        // constructed, even though its own section already has other real snow in it.
 
         ChunkAccess chunk = level.getChunk(helper.absolutePos(existingOne));
         resetMigrationPending(chunk);
-        // A different section (19 blocks above existingOne, guaranteed to cross a 16-block
-        // section boundary) that is genuinely snow-free right now -- it can never become a
-        // candidate. Placed directly via the level, same technique
+        // A different section entirely (19 blocks above existingOne, guaranteed to cross a
+        // 16-block section boundary) that is genuinely snow-free right now -- the case the
+        // intermediate fix DID already close. Placed directly via the level, same technique
         // conversionNeverTouchesBlocksOutsideTheLoadingChunk already uses, since it is well
         // outside this GameTest structure's own small bounding box.
-        BlockPos laterPlaced = helper.absolutePos(existingOne).above(19);
-        level.setBlock(laterPlaced.below(), Blocks.STONE.defaultBlockState(), 0);
+        BlockPos differentSectionLater = helper.absolutePos(existingOne).above(19);
+        level.setBlock(differentSectionLater.below(), Blocks.STONE.defaultBlockState(), 0);
 
-        // Constructs this chunk's ChunkScanJob right now -- its candidate sections are decided
-        // synchronously, from the chunk's CURRENT content, which does not yet include laterPlaced.
+        // Constructs this chunk's ChunkScanJob right now -- its exact snapshot is captured
+        // synchronously, from the chunk's CURRENT content, which does not yet include either
+        // "later" position.
         NeoForge.EVENT_BUS.post(new ChunkEvent.Load(chunk, false));
 
-        // Place new vanilla snow strictly AFTER the job's candidate sections were already fixed,
-        // in the section that was never among them.
-        level.setBlock(laterPlaced, vanillaSnow(4), 0);
+        // Place new vanilla snow strictly AFTER the job's snapshot was already fixed: one in the
+        // same section as other real snow, one in a section that had none at all.
+        helper.setBlock(sameSectionLater, vanillaSnow(4));
+        level.setBlock(differentSectionLater, vanillaSnow(4), 0);
 
         for (int i = 0; i < 20 && chunk.getData(LayeredSlopesAttachments.VANILLA_SNOW_MIGRATION_PENDING.get()); i++) {
             VanillaSnowConversion.runTick(level, 1);
@@ -258,15 +269,19 @@ public final class VanillaSnowConversionGameTests {
 
         BlockState firstResult = helper.getBlockState(existingOne);
         helper.assertTrue(firstResult.is(LayeredSlopesMod.LAYERED_SNOW_BLOCK.get()) && firstResult.getValue(LayeredBlock.LAYERS) == 6,
-                "pre-existing snow present when this job's candidate sections were decided must still convert, got " + firstResult);
+                "pre-existing snow present when this job's snapshot was captured must still convert, got " + firstResult);
         BlockState secondResult = helper.getBlockState(existingTwo);
         helper.assertTrue(secondResult.is(LayeredSlopesMod.LAYERED_SNOW_BLOCK.get()) && secondResult.getValue(LayeredBlock.LAYERS) == 10,
-                "pre-existing snow present when this job's candidate sections were decided must still convert, got " + secondResult);
+                "pre-existing snow present when this job's snapshot was captured must still convert, got " + secondResult);
 
-        BlockState laterResult = level.getBlockState(laterPlaced);
-        helper.assertTrue(laterResult.is(Blocks.SNOW),
-                "snow placed into a section that was never a candidate when this chunk's job was constructed must "
-                        + "stay vanilla forever, no matter how many ticks the job's own processing takes, got " + laterResult);
+        BlockState sameSectionResult = helper.getBlockState(sameSectionLater);
+        helper.assertTrue(sameSectionResult.is(Blocks.SNOW),
+                "snow placed after this job's snapshot, even into a section that already had OTHER pre-existing "
+                        + "snow, must stay vanilla forever, got " + sameSectionResult);
+        BlockState differentSectionResult = level.getBlockState(differentSectionLater);
+        helper.assertTrue(differentSectionResult.is(Blocks.SNOW),
+                "snow placed after this job's snapshot, into a section that had no snow at all, must stay vanilla "
+                        + "forever, got " + differentSectionResult);
 
         helper.succeed();
     }
