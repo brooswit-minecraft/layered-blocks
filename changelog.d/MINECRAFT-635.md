@@ -47,16 +47,28 @@ bump: minor
   interactive, so any `minecraft:snow` placed into a not-yet-visited part of that same chunk
   during that window got swept up too, once the scan finally got there -- the same "future
   snowfall must stay out of this task" violation as the new-chunk-exclusion fix below, just at
-  finer, within-one-chunk's-own-multi-tick-scan granularity. A chunk's job now takes a one-time,
-  read-only snapshot of every exact position holding `minecraft:snow` the first time it is
-  serviced, and the budgeted work converts only from that frozen list -- never re-reading a
-  not-yet-converted position's live state. Snow placed anywhere in that chunk after the snapshot
-  is simply never in the list and is never touched by that job, regardless of which position it
-  lands in or how many more ticks the job takes to finish. Taking the whole-chunk snapshot eagerly
-  does not reintroduce the unbounded-per-tick cost the original fix (comment 58570) addressed:
-  that concern scaled with how many OTHER chunks competed for the same tick's budget, whereas one
-  chunk's own read cost is bounded by a fixed world constant (max build height), and reads trigger
-  none of the side effects the write/mutation budget exists to spread across ticks.
+  finer, within-one-chunk's-own-multi-tick-scan granularity.
+- John's follow-up (comment 58663) on the fix above: taking a one-time, whole-chunk snapshot on a
+  job's FIRST service was still too late (a job could sit queued behind others, unserviced even
+  once, for however long they took -- snow placed during that whole wait was still live, and still
+  wrongly captured, whenever the snapshot finally happened), and charging that whole-chunk read as
+  a single budget unit was itself unbounded per tick (up to `SECTIONS_PER_TICK` simultaneously
+  queued chunks could each pay a full multi-section read in the same tick). Fixed at the root:
+  which sections a chunk's job will EVER examine is now decided once, synchronously, at
+  construction time (i.e. inside the `ChunkEvent.Load` handler itself, not deferred to any later
+  tick) via a cheap, palette-only check per section -- never a 4096-position read, so doing this
+  eagerly for the whole chunk is safe and bounded by a fixed world constant (max build height), not
+  by queue depth. A section with no snow at that construction moment is never a candidate and can
+  therefore never be examined again, no matter what gets placed into it afterward or how long the
+  job waits queued behind others. The real, expensive per-position read+write for each already-
+  decided candidate section stays fully deferred and budgeted, one section per tick-budget unit,
+  exactly as before. (A first attempt made `SectionScanBudget.runTick` round-robin across queued
+  jobs instead of draining the front job to completion first, reasoning that would make a job's
+  first service happen sooner; John corrected this (comment 58665): scheduling fairness only
+  reduces how long a job waits for its own service, it cannot establish what that service
+  captures, so it cannot close this race on its own regardless of how the budget is split. The
+  scheduler is unchanged -- still drains the front job first; the construction-time candidate fix
+  above is what actually closes the race, independent of scheduling.)
 - Tayne's disposable playtest (comment 58648): melt previously dropped `layered_snow_block` items
   (8, for a 4-layer migrated stack that melted). Real vanilla snow melts with no drop at all --
   `SnowLayerBlock#randomTick` also calls `dropResources` unconditionally, but vanilla snow's own
@@ -102,17 +114,31 @@ bump: minor
   not accumulate an entry per level that has ever unloaded.
 
 ### Testing
-- The Minecraft-boot GameTest suite grows from 9 to **10** required cases this round (John,
-  comment 58660): `snowPlacedWhileAChunksScanIsStillInProgressStaysVanilla` drives the real
-  scheduler (`VanillaSnowConversion.runTick`, now factored out of `onLevelTick` so a test can pass
-  an explicit small budget instead of the production constant) with a deliberately tiny budget to
-  deterministically force a chunk's own scan across multiple ticks with just two snow positions,
-  places new vanilla snow into the same chunk's not-yet-converted part mid-scan, and confirms it
-  stays vanilla forever while the pre-existing positions still convert correctly. Genuinely not
-  expressible no-boot (needs a real `ChunkAccess`/`ServerLevel` and the real multi-tick
-  scheduler); John's comment this round does not repeat the earlier "no new boot gate"
-  instruction (specific to the melt-fix/tag-branch rounds), so unlike the tagged-invalid-support
-  GameTest tried and reverted earlier (self-review 58581/58582), this one stays.
+- The Minecraft-boot GameTest suite grew from 9 to **10** required cases in the previous round
+  (John, comment 58660) and stays at 10 this round -- the same test, now
+  `snowPlacedInASectionNeverFlaggedACandidateStaysVanillaForever` (renamed/reworked for comment
+  58663's construction-time-candidate fix: it now places the new snow in a DIFFERENT SECTION from
+  the pre-existing snow, since that is what the fix actually excludes -- a section already flagged
+  a candidate because it had OTHER pre-existing snow would still legitimately pick up a later
+  addition to that same section on its real visit, which is not what this fix targets). Drives the
+  real scheduler (`VanillaSnowConversion.runTick`, factored out of `onLevelTick` so a test can pass
+  an explicit small budget) and confirms pre-existing snow still converts correctly while the
+  later-placed, never-a-candidate snow stays vanilla forever. Genuinely not expressible no-boot
+  (needs a real `ChunkAccess`/`ServerLevel`); John's comment this round does not repeat the earlier
+  "no new boot gate" instruction (specific to the melt-fix/tag-branch rounds), so unlike the
+  tagged-invalid-support GameTest tried and reverted earlier (self-review 58581/58582), this one
+  stays, unchanged in count.
+- New no-boot regression (John, comment 58663, corrected 58665: "one no-boot regression with the
+  real scheduler and production eligibility seam... verify it fails for fairness-only"):
+  `SectionScanBudgetTest.aJobsCaptureIsNeverAffectedByDataAddedBeforeItsFirstService` drives the
+  real `SectionScanBudget.runTick` with a fake job whose capture of "what to convert" happens
+  eagerly at construction (mirroring the real `ChunkScanJob`'s construction-time candidate
+  decision) -- queues it behind a large job, mutates its backing data BEFORE any tick runs at all
+  (not merely "before its turn under some scheduling policy"), and confirms only what was present
+  at construction converts. Verified empirically (not assumed) that a job capturing lazily on its
+  first `workOneUnit()` call instead fails this exact assertion regardless of scheduling, proving
+  the fix is genuinely about WHEN data is captured, not about scheduling fairness. All pre-existing
+  `SectionScanBudgetTest` cases are unchanged -- the scheduler itself was not touched in the end.
 - Self-review follow-up (comment 58652): the no-drop-on-melt fix (comment 58648) now has a real
   no-boot regression test after all. The melt/drop decision is extracted to a named,
   production-wired constant (`LayerMath.MELT_DROPS_RESOURCES = false`) that

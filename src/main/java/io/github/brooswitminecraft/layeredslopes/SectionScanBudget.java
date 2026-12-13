@@ -18,6 +18,20 @@ import java.util.function.Consumer;
  * (John, comment 58572: "count stale-job inspections too"). Without this, a queue containing many
  * stale entries could be drained in a single tick with no bound on how many dead jobs get
  * inspected, even though no real work happens for any of them.
+ *
+ * <p><b>Deliberately drains the front job first, not round-robin (John, comment 58665).</b> A
+ * round-robin version of this method was tried for comment 58663's "a job queued behind another
+ * waits too long" finding, reasoning that spreading the budget fairly across queued jobs would
+ * make each job's first service happen sooner. John corrected that: fairness only reduces how
+ * LONG a job waits for its own service, it does not and cannot establish WHAT that service
+ * captures as "pre-existing" -- with enough competing jobs, or just unlucky scheduling, a job's
+ * first real read could still happen arbitrarily late relative to when new content could have
+ * appeared, no matter how fairly the budget is split. The actual fix for comment 58663 is in
+ * {@code VanillaSnowConversion.ChunkScanJob}/{@code candidateSectionIndices} instead: deciding
+ * WHAT a job will ever examine synchronously at construction time, so it no longer depends on
+ * WHEN that job happens to be serviced at all -- see that class's own doc. This scheduler stays
+ * the simple, original drain-the-front-job-first algorithm; its only job is bounding how much
+ * WORK happens per tick, never establishing correctness of WHAT gets captured.
  */
 final class SectionScanBudget {
     private SectionScanBudget() {}

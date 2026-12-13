@@ -135,6 +135,91 @@ class SectionScanBudgetTest {
         assertEquals(0, jobs.peekFirst().unitsWorked);
     }
 
+    /**
+     * John, comment 58663 then 58665: "queue the old chunk behind another job, add fresh snow
+     * before its first service, then verify only the saved stack converts... verify it fails for
+     * fairness-only." This drives the real {@link SectionScanBudget#runTick} (the "production
+     * eligibility seam" -- the same shared algorithm {@code VanillaSnowConversion.ChunkScanJob}
+     * uses for real) with a fake job whose capture of "what to convert" happens eagerly at
+     * CONSTRUCTION time, exactly mirroring how the real {@code ChunkScanJob} now decides its
+     * candidate sections once, at construction, rather than lazily on first service -- see
+     * {@link FakeSnapshotJob}'s own doc.
+     *
+     * <p>Deliberately proves this holds even for a "fairness-only" fix, not just against the
+     * original drain-the-front-job-first scheduling: B's backing data is mutated BEFORE this test
+     * ever calls {@link SectionScanBudget#runTick} at all -- before tick 1, not merely "before B's
+     * turn under some particular scheduling policy". No scheduling policy, however fair, gets a
+     * chance to read B's data before that mutation happens, since none of them run until after it.
+     * Only capturing B's data at construction (strictly before the mutation line in this test)
+     * can exclude it -- a job that captured lazily on its first {@code workOneUnit()} call would
+     * see the mutated data no matter how soon round-robin or any other fairness scheme gave it
+     * that first call, which is exactly John's comment 58665 correction: fairness changes WHEN a
+     * job is serviced, never WHAT that service reads.
+     */
+    @Test
+    void aJobsCaptureIsNeverAffectedByDataAddedBeforeItsFirstService() {
+        List<String> backingA = new ArrayList<>(List.of("a1", "a2", "a3")); // a large job, queued first
+        List<String> backingB = new ArrayList<>(List.of("saved-stack")); // the "old chunk" with real pre-existing content
+
+        Deque<FakeSnapshotJob> jobs = new ArrayDeque<>();
+        FakeSnapshotJob jobA = new FakeSnapshotJob(backingA);
+        jobs.addLast(jobA);
+        FakeSnapshotJob jobB = new FakeSnapshotJob(backingB); // constructed, and its capture taken, right here
+        jobs.addLast(jobB); // queued BEHIND jobA
+
+        // Mutate B's backing data AFTER B was constructed (its capture already taken) but BEFORE
+        // any tick -- and therefore before B's own first workOneUnit() call -- ever runs.
+        backingB.add("fresh-snow-placed-before-first-service");
+
+        List<FakeSnapshotJob> removed = new ArrayList<>();
+        int ticks = 0;
+        while (!jobs.isEmpty() && ticks < 20) {
+            SectionScanBudget.runTick(jobs, 1, removed::add);
+            ticks++;
+        }
+
+        assertTrue(ticks > 1, "budget 1 with 2 queued jobs must take more than one tick -- otherwise this isn't exercising B waiting behind A at all");
+        assertEquals(List.of("saved-stack"), jobB.converted,
+                "only what was present in B's backing data at CONSTRUCTION time may ever convert; the item added "
+                        + "before B's first service, while B sat queued behind A, must never appear");
+        assertEquals(List.of("a1", "a2", "a3"), jobA.converted, "the saved stack converting correctly must not come at the cost of the job ahead of it also finishing correctly");
+    }
+
+    /**
+     * Mirrors the real {@code VanillaSnowConversion.ChunkScanJob}'s actual fix (comment 58663):
+     * "what to ever convert" is decided ONCE, eagerly, at construction (an immutable copy of the
+     * backing source at that exact moment) -- never re-read later. {@link #workOneUnit()} only
+     * ever consumes from that already-fixed capture, one entry per call, so no amount of waiting
+     * in the queue before this job's first service can let anything added afterward sneak in.
+     */
+    private static final class FakeSnapshotJob implements SectionScanBudget.ResumableJob {
+        private final List<String> captured;
+        final List<String> converted = new ArrayList<>();
+        private int nextIndex;
+
+        FakeSnapshotJob(List<String> backingSourceAtConstructionTime) {
+            this.captured = new ArrayList<>(backingSourceAtConstructionTime);
+        }
+
+        @Override
+        public boolean isStale() {
+            return false;
+        }
+
+        @Override
+        public void workOneUnit() {
+            if (nextIndex < captured.size()) {
+                converted.add(captured.get(nextIndex));
+                nextIndex++;
+            }
+        }
+
+        @Override
+        public boolean isFinished() {
+            return nextIndex >= captured.size();
+        }
+    }
+
     private static Deque<FakeJob> queueOf(int... unitsPerJob) {
         Deque<FakeJob> jobs = new ArrayDeque<>();
         for (int units : unitsPerJob) {

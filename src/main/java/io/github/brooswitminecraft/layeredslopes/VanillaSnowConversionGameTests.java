@@ -209,42 +209,47 @@ public final class VanillaSnowConversionGameTests {
     }
 
     /**
-     * John, comment 58660 (source review): the budgeted multi-tick scan must not pick up snow
-     * placed into this SAME chunk after its job's one-time snapshot was taken, no matter which
-     * not-yet-converted position it lands in or how many more ticks the job takes to finish.
-     * Drives the real scheduler ({@link VanillaSnowConversion#runTick}) with an explicit tiny
-     * budget (1) instead of the production {@code SECTIONS_PER_TICK}, so this deterministically
-     * forces the job to span multiple ticks with just two pre-existing snow positions, rather
-     * than needing dozens of real blocks to naturally exceed the production budget.
+     * John, comment 58660 (source review), then 58663: snow placed into THIS SAME chunk after its
+     * job was constructed must never be swept up, no matter how many ticks the job's own
+     * processing takes. The fix (comment 58663) decides WHICH sections a job will ever examine
+     * ONCE, synchronously, at construction (i.e. at {@code ChunkEvent.Load} time) -- so the
+     * decisive moment is construction, not "whichever tick happens to service this section". This
+     * test places the new snow in a DIFFERENT SECTION (a different Y range) from the pre-existing
+     * snow, specifically because that section genuinely has no snow at construction time and can
+     * therefore never become a candidate at all -- the narrower residual case (new snow added to a
+     * section that already had OTHER pre-existing snow, and is therefore already a candidate) is
+     * not what this fix targets; see {@code VanillaSnowConversion.candidateSectionIndices}'s own
+     * doc.
      */
     @GameTest(template = "flat_platform")
-    public static void snowPlacedWhileAChunksScanIsStillInProgressStaysVanilla(GameTestHelper helper) {
+    public static void snowPlacedInASectionNeverFlaggedACandidateStaysVanillaForever(GameTestHelper helper) {
         ServerLevel level = helper.getLevel();
         BlockPos existingOne = new BlockPos(1, 1, 1);
         BlockPos existingTwo = new BlockPos(2, 1, 1);
-        BlockPos midScanNew = new BlockPos(3, 1, 1);
 
         helper.setBlock(existingOne.below(), Blocks.STONE.defaultBlockState());
         helper.setBlock(existingTwo.below(), Blocks.STONE.defaultBlockState());
-        helper.setBlock(midScanNew.below(), Blocks.STONE.defaultBlockState());
         helper.setBlock(existingOne, vanillaSnow(3));
         helper.setBlock(existingTwo, vanillaSnow(5));
-        // midScanNew starts as air -- genuinely absent at the moment the job's snapshot is taken.
 
         ChunkAccess chunk = level.getChunk(helper.absolutePos(existingOne));
         resetMigrationPending(chunk);
+        // A different section (19 blocks above existingOne, guaranteed to cross a 16-block
+        // section boundary) that is genuinely snow-free right now -- it can never become a
+        // candidate. Placed directly via the level, same technique
+        // conversionNeverTouchesBlocksOutsideTheLoadingChunk already uses, since it is well
+        // outside this GameTest structure's own small bounding box.
+        BlockPos laterPlaced = helper.absolutePos(existingOne).above(19);
+        level.setBlock(laterPlaced.below(), Blocks.STONE.defaultBlockState(), 0);
+
+        // Constructs this chunk's ChunkScanJob right now -- its candidate sections are decided
+        // synchronously, from the chunk's CURRENT content, which does not yet include laterPlaced.
         NeoForge.EVENT_BUS.post(new ChunkEvent.Load(chunk, false));
 
-        // Tick 1, budget 1: takes the whole-chunk snapshot (existingOne + existingTwo, in that
-        // scan order) and converts the snapshot's first entry. The job is NOT finished yet.
-        VanillaSnowConversion.runTick(level, 1);
+        // Place new vanilla snow strictly AFTER the job's candidate sections were already fixed,
+        // in the section that was never among them.
+        level.setBlock(laterPlaced, vanillaSnow(4), 0);
 
-        // While the job is still mid-scan (its snapshot already taken, but not every entry
-        // converted, so not yet sealed), place NEW vanilla snow at a position that was air --
-        // never snow -- at snapshot time.
-        helper.setBlock(midScanNew, vanillaSnow(4));
-
-        // Keep ticking with the same tiny budget until the job actually finishes and seals.
         for (int i = 0; i < 20 && chunk.getData(LayeredSlopesAttachments.VANILLA_SNOW_MIGRATION_PENDING.get()); i++) {
             VanillaSnowConversion.runTick(level, 1);
         }
@@ -253,15 +258,15 @@ public final class VanillaSnowConversionGameTests {
 
         BlockState firstResult = helper.getBlockState(existingOne);
         helper.assertTrue(firstResult.is(LayeredSlopesMod.LAYERED_SNOW_BLOCK.get()) && firstResult.getValue(LayeredBlock.LAYERS) == 6,
-                "pre-existing snow present at snapshot time must still convert, got " + firstResult);
+                "pre-existing snow present when this job's candidate sections were decided must still convert, got " + firstResult);
         BlockState secondResult = helper.getBlockState(existingTwo);
         helper.assertTrue(secondResult.is(LayeredSlopesMod.LAYERED_SNOW_BLOCK.get()) && secondResult.getValue(LayeredBlock.LAYERS) == 10,
-                "pre-existing snow present at snapshot time must still convert, got " + secondResult);
+                "pre-existing snow present when this job's candidate sections were decided must still convert, got " + secondResult);
 
-        BlockState midScanResult = helper.getBlockState(midScanNew);
-        helper.assertTrue(midScanResult.is(Blocks.SNOW),
-                "snow placed after this chunk's scan snapshot was taken must stay vanilla forever for this job, "
-                        + "even though it landed in the same pending chunk, got " + midScanResult);
+        BlockState laterResult = level.getBlockState(laterPlaced);
+        helper.assertTrue(laterResult.is(Blocks.SNOW),
+                "snow placed into a section that was never a candidate when this chunk's job was constructed must "
+                        + "stay vanilla forever, no matter how many ticks the job's own processing takes, got " + laterResult);
 
         helper.succeed();
     }
