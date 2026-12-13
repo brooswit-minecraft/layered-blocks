@@ -453,12 +453,25 @@ public final class VanillaSnowConversion {
 
     /**
      * The real, expensive, per-tick-budgeted work: expands one already-frozen section's 4096
-     * local entries and converts whichever are {@code Blocks.SNOW} -- reading only from the
-     * frozen copy, never the live chunk, so nothing placed into this section (or any other) after
-     * capture is ever seen. Writes still go to the real, live chunk, at the section's real
-     * absolute position.
+     * local entries and converts whichever WERE {@code Blocks.SNOW} at capture time -- reading
+     * the candidate list from the frozen copy, never the live chunk, so nothing placed into this
+     * section (or any other) after capture is ever a candidate.
+     *
+     * <p>Self-review/Wroosbit (comments 58674/58676): captures the candidate, but every WRITE is
+     * still gated on the LIVE cell -- re-read right here, immediately before writing -- exactly
+     * matching the frozen state (same block, same layer count). An earlier version wrote
+     * unconditionally off the frozen state alone: if a player replaced that exact position (or
+     * its snow height legitimately changed) between capture and this section's budgeted turn, the
+     * deferred write would have silently overwritten/destroyed whatever is there now with the
+     * stale captured conversion -- real data loss, not merely a scope leak. If the live cell no
+     * longer matches exactly, that position is skipped -- permanently; it is never reconsidered,
+     * since each frozen position is only ever examined this one time.
+     *
+     * <p>Package-private, not {@code private}: {@code VanillaSnowConversionCaptureTest} drives
+     * this directly, no-boot, for the negative case (a live mismatch is skipped before ever
+     * touching this mod's own registered block, which cannot be constructed no-boot).
      */
-    private static void expandAndConvertFrozenSection(ChunkAccess chunk, FrozenSection frozenSection) {
+    static void expandAndConvertFrozenSection(ChunkAccess chunk, FrozenSection frozenSection) {
         int baseY = SectionPos.sectionToBlockCoord(chunk.getSectionYFromSectionIndex(frozenSection.sectionIndex));
         ChunkPos chunkPos = chunk.getPos();
         int minX = chunkPos.getMinBlockX();
@@ -471,13 +484,20 @@ public final class VanillaSnowConversion {
                     if (!frozenState.is(Blocks.SNOW)) {
                         continue;
                     }
+                    pos.set(minX + lx, baseY + ly, minZ + lz);
+                    BlockState liveState = chunk.getBlockState(pos);
+                    if (!liveState.equals(frozenState)) {
+                        // Something changed this exact position since capture (a player's
+                        // replacement block, or even a legitimate later snow-height change) --
+                        // never overwrite it with the stale captured conversion.
+                        continue;
+                    }
                     int vanillaLayers = frozenState.getValue(SnowLayerBlock.LAYERS);
                     int mappedLayers = LayerMath.fromVanillaSnowLayers(vanillaLayers);
                     BlockState converted = LayeredSlopesMod.LAYERED_SNOW_BLOCK.get().defaultBlockState()
                             .setValue(LayeredBlock.ANCHOR, Anchor.FLOOR)
                             .setValue(LayeredSnowBlock.MIGRATED, true)
                             .setValue(LayeredBlock.LAYERS, mappedLayers);
-                    pos.set(minX + lx, baseY + ly, minZ + lz);
                     chunk.setBlockState(pos, converted, false);
                 }
             }

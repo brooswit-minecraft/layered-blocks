@@ -40,6 +40,14 @@ bump: minor
   predicate; a hand-crafted stack is unaffected.
 
 ### Fixed
+- Self-review/Wroosbit (comments 58674/58676): the deferred per-position write fired unconditionally
+  off the FROZEN captured state alone, never re-checking the LIVE cell. If a player replaced that
+  exact position (or its vanilla snow height legitimately changed) between capture and that
+  section's budgeted turn, the write would have silently overwritten/destroyed whatever is there
+  now with the stale captured conversion -- real data loss, not merely a scope leak. Each write is
+  now gated on the live cell still exactly matching the captured state (same block, same layer
+  count); a mismatch skips that position permanently (it is never reconsidered, since each frozen
+  position is only ever examined once).
 - John's source review (comment 58660): the budgeted multi-tick scan read a section's LIVE block
   state only when that section's own turn in the shared per-tick budget finally came up -- not at
   the moment the chunk's job was first queued. When many chunks compete for the same budget, one
@@ -129,6 +137,13 @@ bump: minor
   not accumulate an entry per level that has ever unloaded.
 
 ### Testing
+- Two new no-boot cases in `VanillaSnowConversionCaptureTest` for the live-state write-gate fix
+  above: a live replacement with a totally different block, and a live vanilla-snow height change,
+  both made strictly between capture and the deferred write -- both must be preserved exactly,
+  never overwritten. Drives the real `expandAndConvertFrozenSection` (widened to package-private)
+  directly; the mismatch branch is checked and skipped before the method ever reaches this mod's
+  own registered block, so the negative case is genuinely no-boot-safe. Verified empirically (ran
+  it) that disabling the live-state check makes both new tests fail.
 - The Minecraft-boot GameTest suite grew from 9 to 10 required cases for two rounds (John,
   comment 58660, then 58663/58665) and is back to **9** this round (John, comment 58667; self-
   review 58669: "do not add another boot test" / "retain the 9-case boot gate"). This is

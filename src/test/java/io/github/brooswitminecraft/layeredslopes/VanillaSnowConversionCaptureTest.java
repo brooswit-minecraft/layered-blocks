@@ -142,4 +142,60 @@ class VanillaSnowConversionCaptureTest {
         chunk.setBlockState(new BlockPos(1, 1, 1), Blocks.SNOW.defaultBlockState(), false);
         assertEquals(0, frozen.size(), "the already-returned frozen list must not somehow grow after a later live mutation");
     }
+
+    /**
+     * MINECRAFT-635 (self-review 58674, Wroosbit 58676): a live replacement of a captured
+     * position, made between capture and this section's deferred write, must be preserved, not
+     * overwritten with the stale captured conversion. Drives the real, no-boot-safe negative path
+     * of {@code expandAndConvertFrozenSection} directly: the live-state mismatch check must skip
+     * the position BEFORE ever reaching this mod's own registered block (which cannot be
+     * constructed no-boot -- confirmed in an earlier round), so this test can exercise the real
+     * production write-gate without needing mod bootstrap.
+     */
+    @Test
+    void aLiveReplacementBetweenCaptureAndTheDeferredWriteIsNeverOverwritten() {
+        ChunkAccess chunk = newChunk();
+        BlockPos replaced = new BlockPos(1, 1, 1);
+        chunk.setBlockState(replaced, Blocks.SNOW.defaultBlockState().setValue(SnowLayerBlock.LAYERS, 3), false);
+
+        List<VanillaSnowConversion.FrozenSection> frozen = VanillaSnowConversion.frozenCandidateSections(chunk);
+        assertEquals(1, frozen.size());
+
+        // A player (or anything else) replaces this exact position strictly AFTER capture, but
+        // BEFORE this section's deferred write ever runs.
+        chunk.setBlockState(replaced, Blocks.CHEST.defaultBlockState(), false);
+
+        // The real production write-gate: must see the live/frozen mismatch and skip, never
+        // reaching LayeredSlopesMod.LAYERED_SNOW_BLOCK (which would throw/NPE no-boot if it did).
+        VanillaSnowConversion.expandAndConvertFrozenSection(chunk, frozen.get(0));
+
+        BlockState afterExpansion = chunk.getBlockState(replaced);
+        assertTrue(afterExpansion.is(Blocks.CHEST),
+                "a position replaced after capture must be preserved exactly as the player left it, not "
+                        + "overwritten with the stale captured snow conversion -- got " + afterExpansion);
+    }
+
+    /**
+     * Same property as above, but the live cell changed to a DIFFERENT vanilla snow height
+     * instead of a different block entirely -- still a mismatch against the frozen state, and
+     * must still be skipped (not silently "fixed up" to the newer height, which this job was
+     * never asked to convert).
+     */
+    @Test
+    void aLiveSnowHeightChangeBetweenCaptureAndTheDeferredWriteIsNeverOverwritten() {
+        ChunkAccess chunk = newChunk();
+        BlockPos changed = new BlockPos(1, 1, 1);
+        chunk.setBlockState(changed, Blocks.SNOW.defaultBlockState().setValue(SnowLayerBlock.LAYERS, 3), false);
+
+        List<VanillaSnowConversion.FrozenSection> frozen = VanillaSnowConversion.frozenCandidateSections(chunk);
+        assertEquals(1, frozen.size());
+
+        chunk.setBlockState(changed, Blocks.SNOW.defaultBlockState().setValue(SnowLayerBlock.LAYERS, 7), false);
+
+        VanillaSnowConversion.expandAndConvertFrozenSection(chunk, frozen.get(0));
+
+        BlockState afterExpansion = chunk.getBlockState(changed);
+        assertTrue(afterExpansion.is(Blocks.SNOW) && afterExpansion.getValue(SnowLayerBlock.LAYERS) == 7,
+                "a vanilla snow height change after capture must stay exactly as it is now -- got " + afterExpansion);
+    }
 }
