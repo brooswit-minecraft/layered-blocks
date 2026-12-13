@@ -240,7 +240,7 @@ public final class LayeredBlockGameTests {
 
     /**
      * MINECRAFT-633 sampler: a small, representative subset of the new natural/weathered
-     * materials (not all 23 -- {@code check_layered_resources.py} already covers every
+     * materials (not all 21 -- {@code check_layered_resources.py} already covers every
      * registered material's resources, and the shared behavior itself is already exercised
      * end-to-end by {@link #placingAndStackingLayersUpdatesTheLayersProperty}/{@link
      * #breakingALayeredBlockDropsOneItemPerLayer} above for {@code LAYERED_STONE}; this is real
