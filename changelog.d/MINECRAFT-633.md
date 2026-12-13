@@ -1,7 +1,7 @@
 bump: minor
 
 ### Added
-- 23 natural and weathered full-block layered materials: Moss Block,
+- 21 natural and weathered full-block layered materials: Moss Block,
   Calcite, Dripstone Block, Basalt, Smooth Basalt, Soul Sand, Soul Soil,
   Obsidian, Crying Obsidian, Magma Block, Stone Bricks, Cracked Stone
   Bricks, Mossy Stone Bricks, Mossy Cobblestone, Deepslate Bricks, Cracked
