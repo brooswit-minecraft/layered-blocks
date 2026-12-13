@@ -113,18 +113,22 @@ import net.neoforged.neoforge.event.tick.LevelTickEvent;
  * keeps the unmodified {@code LayeredBlock}/{@code GravityLayeredBlock} behavior): (1) collision
  * lags the visual height by one vanilla layer at every height, exactly like vanilla {@code
  * SnowLayerBlock} (a converted single layer is fully non-colliding, matching vanilla, not merely
- * thin); (2) a converted stack melts away in one random tick once block light exceeds vanilla's
- * own threshold, same as vanilla {@code SnowLayerBlock#randomTick}; (3) a converted stack that
+ * thin); (2) a converted stack melts away in one random tick, with no drop, once block light
+ * exceeds vanilla's own threshold, same as vanilla {@code SnowLayerBlock#randomTick} actually
+ * produces in practice (Tayne's playtest, comment 58648, confirmed real vanilla snow also melts
+ * with no drop despite its own {@code randomTick} calling {@code dropResources} unconditionally
+ * -- its loot table requires a tool a tick-driven removal never has); (3) a converted stack that
  * loses support below is removed outright, with no drop and no falling, matching vanilla {@code
  * SnowLayerBlock}'s own unsupported-removal behavior exactly -- it never goes through the
  * generic {@link GravityLayeredBlock} fall/merge/re-anchor mechanic every OTHER layered material
  * (including hand-crafted {@code layered_snow_block}) still uses (John, comment 58572; see {@link
  * LayeredSnowBlock}'s own doc). All three are real, same-package overrides on {@link
  * LayeredSnowBlock}, not just documentation. Pathfindability (see {@link LayerMath#isWalkable})
- * is inherited unchanged either way. Known, still-intentional differences: (a) drops are {@code
- * LAYERED_SNOW_BLOCK} items (one per layer, see {@link LayeredBlock#getDrops}), not vanilla
- * snowballs, since this reuses the existing registered material's own item rather than inventing
- * snow-layer-shaped snowball drops; (b) Atmosphere's flyover accumulation rule targets vanilla
+ * is inherited unchanged either way. Known, still-intentional differences: (a) a deliberate
+ * player harvest/break (the normal destroy flow, a completely separate code path from melt) still
+ * drops {@code LAYERED_SNOW_BLOCK} items (one per layer, see {@link LayeredBlock#getDrops}), not
+ * vanilla snowballs, since this reuses the existing registered material's own item rather than
+ * inventing snow-layer-shaped snowball drops; (b) Atmosphere's flyover accumulation rule targets vanilla
  * {@code Blocks.SNOW} specifically (John's review note, comment 58119) -- once a cell converts,
  * Atmosphere's own rule will no longer recognize it as snow to accumulate further; verifying
  * and/or adjusting that interaction is explicitly Atmosphere's own concern, out of scope here.

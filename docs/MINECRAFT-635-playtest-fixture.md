@@ -91,25 +91,34 @@ Only the negative-control chunk (step 3 below) is deliberately generated under t
     **12 or higher** (check again with F3/the block-light readout -- do not rely on sunlight:
     the implementation checks `LightLayer.BLOCK` specifically, and daylight exercises sky light,
     not the same code path). Within a short time the stack should disappear entirely (not decay
-    layer-by-layer) and drop `layered_snow_block` items -- confirm with F3 or by picking up the
-    drop that the item count matches the layer count that melted.
-16. Repeat step 15 on a **hand-placed** `layered_snow_block` stack of the same thickness (not one
+    layer-by-layer) and drop **nothing** -- confirm with F3 that the position is now
+    `minecraft:air` and that no item entity appears on the ground nearby. (Tayne's playtest,
+    comment 58648, found an earlier build of this PR wrongly dropped `layered_snow_block` items
+    on melt; real vanilla snow melts silently too -- its own `randomTick` calls `dropResources`
+    unconditionally, but vanilla snow's loot table requires a tool, which a tick-driven removal
+    never has, so nothing actually drops in practice. This fixture previously (incorrectly) told
+    you to expect a drop here -- that was the bug, not the spec.)
+16. Separately, confirm a **deliberate break** still drops normally: mine (don't let melt) a
+    migrated column of known thickness with any tool -- it must still drop `layered_snow_block`
+    items, one per layer, exactly as before. Melt and harvest are different code paths; only melt
+    is silent.
+17. Repeat step 15 on a **hand-placed** `layered_snow_block` stack of the same thickness (not one
     converted from vanilla snow) in the same bright spot (block light 12+) -- it must NOT melt.
     This is the migrated-vs-crafted distinction the ticket requires: only snow that actually came
     from converting real vanilla thin snow should melt in light.
 
 ## 5. Support/removal check (migrated vs. crafted pair)
 
-17. In the positive world, place one **migrated** (converted) snow stack and one **hand-crafted**
+18. In the positive world, place one **migrated** (converted) snow stack and one **hand-crafted**
     `layered_snow_block` stack of the same layer count side by side, each on its own solid support
     block.
-18. Remove the support block directly below each (e.g. mine it out) and observe:
+19. Remove the support block directly below each (e.g. mine it out) and observe:
     - The migrated stack must disappear outright, with no drop and no falling -- matching real
       vanilla `SnowLayerBlock`'s own unsupported-removal behavior exactly.
     - The hand-crafted stack must behave exactly as it already did before this ticket: it falls
       (or re-anchors under a ceiling if support reappears above instead), following this mod's
       existing `GravityLayeredBlock` mechanic, completely unchanged by this PR.
-19. Confirm with `/execute if block` that the migrated stack's old position now reports
+20. Confirm with `/execute if block` that the migrated stack's old position now reports
     `minecraft:air`, and that the hand-crafted stack landed/re-anchored exactly where the existing
     (pre-MINECRAFT-635) gravity mechanic would have put it.
 
@@ -123,19 +132,19 @@ added a 10th required test, which conflicts with John's explicit "no new boot ga
 (58570, 58572) -- and this harness has no annotation that lets a test run without counting toward
 that gate. So this specific check is manual, here, instead.
 
-20. In the positive world, place a block of `minecraft:ice`, and on top of it place a **migrated**
+21. In the positive world, place a block of `minecraft:ice`, and on top of it place a **migrated**
     (converted) snow stack (or just reuse one of the already-converted columns from section 2 if
     you first relocate it onto ice -- either way, confirm with `/execute if block` that the block
     directly below the stack really is `minecraft:ice` before proceeding).
-21. Trigger the support check (e.g. place and remove an adjacent block to force a neighbor update,
+22. Trigger the support check (e.g. place and remove an adjacent block to force a neighbor update,
     or simply wait a tick after placing) and confirm with `/execute if block` that the migrated
     stack's position now reports `minecraft:air` -- it must break outright, exactly like placing
     real vanilla `minecraft:snow` on ice would, even though ice is a solid, non-air block.
-22. Repeat with a **hand-crafted** `layered_snow_block` stack (same layer count) on its own block
+23. Repeat with a **hand-crafted** `layered_snow_block` stack (same layer count) on its own block
     of ice instead: it must NOT break -- ice is non-air, and crafted snow's existing
     `GravityLayeredBlock` support rule (unchanged by this ticket) only cares about air vs. non-air,
     so it stays resting exactly as it already did before this PR.
-23. Optionally repeat step 20 with `minecraft:honey_block` (tagged
+24. Optionally repeat step 21 with `minecraft:honey_block` (tagged
     `minecraft:snow_layer_can_survive_on`) instead of ice under a migrated stack, to confirm the
     OTHER side of the predicate: honey block is not face-full, but migrated snow must still
     survive on it, matching vanilla.

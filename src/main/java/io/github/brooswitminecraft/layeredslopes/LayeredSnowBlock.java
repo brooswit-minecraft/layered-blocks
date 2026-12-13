@@ -48,9 +48,10 @@ import io.github.brooswitminecraft.layeredslopes.slanted.SlantedSlopesConfig;
      *   layer. See {@link LayerMath#snowCollisionHeight}, confirmed against John's own numbers
      *   (vanilla layers 1/4/8 -> visual 2/8/16, collision 0/6/14). A migrated single layer is
      *   therefore fully non-colliding ({@code Shapes.empty()}), exactly like vanilla's.</li>
- *   <li><b>Melt in light.</b> Vanilla's {@code randomTick} drops the whole stack's loot and
- *       removes the block outright, in one tick, once block light exceeds the threshold -- not a
- *       gradual per-layer decay. See {@link LayerMath#shouldMeltInLight}. Firing at all requires
+ *   <li><b>Melt in light.</b> Vanilla's {@code randomTick} removes the block outright, in one
+ *       tick, once block light exceeds the threshold -- not a gradual per-layer decay, and with
+ *       no drop (see {@link #randomTick}'s own doc, confirmed by Tayne's playtest, comment
+ *       58648). See {@link LayerMath#shouldMeltInLight}. Firing at all requires
  *       {@code BlockBehaviour.Properties#randomTicks()} at registration (see {@code
  *       LayeredSlopesMod#registerLayeredSnow}); a non-migrated stack is registered the exact same
  *       way as every other layered material (no {@code randomTicks()}), so it is never even
@@ -119,13 +120,26 @@ public class LayeredSnowBlock extends GravityLayeredBlock {
         return MIGRATED_FLOOR_COLLISION[state.getValue(LAYERS)];
     }
 
+    /**
+     * MINECRAFT-635 (Tayne's playtest, comment 58648): melt drops nothing, matching vanilla's
+     * actual observed behavior. Real vanilla {@code SnowLayerBlock#randomTick} also calls {@code
+     * dropResources} unconditionally, but vanilla snow's own loot table requires a tool (a
+     * shovel) to produce anything -- a tick-driven removal has no tool/player context, so that
+     * condition is never met and nothing drops in practice (confirmed by Tayne's side-by-side
+     * comparison: matched vanilla 4-layer snow melted with no drop at the same light level). Our
+     * own {@link LayeredBlock#getDrops} override has no such tool gate -- it unconditionally
+     * returns an item stack for ANY removal -- so calling {@code dropResources} from here, as an
+     * earlier round did, melted a migrated stack into 8 items instead of silently vanishing.
+     * Deliberate player harvest/break is a completely separate code path (the normal destroy
+     * flow, which still calls {@code getDrops()}) and is NOT affected by this -- breaking a
+     * migrated stack by hand still drops {@code layered_snow_block} items exactly as before.
+     */
     @Override
     protected void randomTick(BlockState state, ServerLevel level, BlockPos pos, RandomSource random) {
         if (!state.getValue(MIGRATED)) {
             return;
         }
         if (LayerMath.shouldMeltInLight(level.getBrightness(LightLayer.BLOCK, pos))) {
-            Block.dropResources(state, level, pos);
             level.removeBlock(pos, false);
         }
     }

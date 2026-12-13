@@ -40,6 +40,15 @@ bump: minor
   predicate; a hand-crafted stack is unaffected.
 
 ### Fixed
+- Tayne's disposable playtest (comment 58648): melt previously dropped `layered_snow_block` items
+  (8, for a 4-layer migrated stack that melted). Real vanilla snow melts with no drop at all --
+  `SnowLayerBlock#randomTick` also calls `dropResources` unconditionally, but vanilla snow's own
+  loot table requires a tool, which a tick-driven removal never has, so nothing actually drops in
+  practice. `LayeredSnowBlock`'s `getDrops()` override has no such gate, so calling
+  `dropResources` from the melt path unconditionally dropped. `randomTick` no longer calls
+  `dropResources` -- melt is now silent, matching vanilla's actual observed behavior. A deliberate
+  player harvest/break (the normal destroy flow, a separate code path from melt) is unaffected and
+  still drops `layered_snow_block` items exactly as before.
 - Self-review follow-up (comments 58565/58566): conversion previously fired unconditionally on
   every `ChunkEvent.Load`, which also converted a brand-new chunk's own worldgen snow
   (MINECRAFT-381's territory) and any vanilla snow accumulated after installation, once that
@@ -76,6 +85,13 @@ bump: minor
   not accumulate an entry per level that has ever unloaded.
 
 ### Testing
+- The no-drop-on-melt fix (comment 58648) has no meaningful automated test added, no-boot or
+  GameTest: there is no computed decision left to assert against (the fix removes a method call
+  entirely; `LayerMath.shouldMeltInLight`'s own threshold logic is unchanged and already covered).
+  Acceptance evidence is the disposable playtest fixture instead: section 4's melt steps now
+  assert no drop and no item entity on melt, plus a new companion step confirming a deliberate
+  break still drops normally -- the same honest no-automated-coverage call already made for the
+  tagged-support branch above.
 - Fast no-boot unit tests cover the thickness mapping (`LayerMath.fromVanillaSnowLayers`), the
   collision-lag math (`LayerMath.snowCollisionHeight`) against John's confirmed 1/4/8 -> 0/6/14
   numbers, the melt-light threshold (`LayerMath.shouldMeltInLight`), the new-chunk-exclusion
