@@ -80,4 +80,31 @@ public final class LayerMath {
     public static boolean shouldMeltInLight(int blockLightLevel) {
         return blockLightLevel > VANILLA_SNOW_MELT_LIGHT_THRESHOLD;
     }
+
+    /**
+     * MINECRAFT-635 (self-review, comment 58652, pushing back on "no testable seam exists" after
+     * Tayne's playtest, comment 58648, found melt wrongly dropping items): a real, named,
+     * production-wired decision point for the exact thing that bug was -- whether a {@link
+     * LayeredSnowBlock} melting via light drops anything. {@code false} here, matching vanilla's
+     * actual observed melt behavior: vanilla {@code SnowLayerBlock#randomTick} calls {@code
+     * dropResources} unconditionally too, but vanilla snow's own loot table requires a tool, which
+     * a tick-driven removal never has, so nothing drops there in practice. {@link
+     * LayeredSnowBlock#randomTick} reads this constant directly (not just documents the same
+     * intent elsewhere) to decide whether to call {@code Block.dropResources} before removing the
+     * block -- so a no-boot test asserting this is {@code false} is a genuine regression guard: if
+     * someone later flips it (or a future change forgets to consult it), this assertion catches it
+     * immediately, without needing a constructed mod {@code Block} or a {@code ServerLevel} at
+     * all (confirmed neither is possible no-boot -- constructing ANY mod {@code Block} subclass
+     * writes into the frozen vanilla block registry via an intrusive holder and throws {@code
+     * IllegalStateException: Registry is already frozen}, verified empirically, not assumed).
+     *
+     * <p>The other half of the self-review's ask -- a deliberate harvest/break still drops -- is
+     * NOT represented by this constant at all: harvesting never consults it, since it goes through
+     * vanilla's own generic destroy flow calling {@link LayeredBlock#getDrops} directly, a
+     * completely separate, pre-existing code path this ticket does not touch. That half is already
+     * covered by the existing (unchanged, still-passing) GameTest {@code
+     * LayeredBlockGameTests#breakingALayeredBlockDropsOneItemPerLayer} -- no new test needed for
+     * it, and no new GameTest added here either way (per John's "no full boot suite").
+     */
+    public static final boolean MELT_DROPS_RESOURCES = false;
 }

@@ -121,8 +121,10 @@ public class LayeredSnowBlock extends GravityLayeredBlock {
     }
 
     /**
-     * MINECRAFT-635 (Tayne's playtest, comment 58648): melt drops nothing, matching vanilla's
-     * actual observed behavior. Real vanilla {@code SnowLayerBlock#randomTick} also calls {@code
+     * MINECRAFT-635 (Tayne's playtest, comment 58648; self-review 58652): melt drops nothing,
+     * matching vanilla's actual observed behavior -- gated on {@link LayerMath#MELT_DROPS_RESOURCES}
+     * (see that constant's own doc for why it's a real, no-boot-tested decision point, not just
+     * documentation). Real vanilla {@code SnowLayerBlock#randomTick} also calls {@code
      * dropResources} unconditionally, but vanilla snow's own loot table requires a tool (a
      * shovel) to produce anything -- a tick-driven removal has no tool/player context, so that
      * condition is never met and nothing drops in practice (confirmed by Tayne's side-by-side
@@ -140,6 +142,9 @@ public class LayeredSnowBlock extends GravityLayeredBlock {
             return;
         }
         if (LayerMath.shouldMeltInLight(level.getBrightness(LightLayer.BLOCK, pos))) {
+            if (LayerMath.MELT_DROPS_RESOURCES) {
+                Block.dropResources(state, level, pos);
+            }
             level.removeBlock(pos, false);
         }
     }

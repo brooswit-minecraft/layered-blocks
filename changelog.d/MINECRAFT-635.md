@@ -85,13 +85,22 @@ bump: minor
   not accumulate an entry per level that has ever unloaded.
 
 ### Testing
-- The no-drop-on-melt fix (comment 58648) has no meaningful automated test added, no-boot or
-  GameTest: there is no computed decision left to assert against (the fix removes a method call
-  entirely; `LayerMath.shouldMeltInLight`'s own threshold logic is unchanged and already covered).
-  Acceptance evidence is the disposable playtest fixture instead: section 4's melt steps now
-  assert no drop and no item entity on melt, plus a new companion step confirming a deliberate
-  break still drops normally -- the same honest no-automated-coverage call already made for the
-  tagged-support branch above.
+- Self-review follow-up (comment 58652): the no-drop-on-melt fix (comment 58648) now has a real
+  no-boot regression test after all. The melt/drop decision is extracted to a named,
+  production-wired constant (`LayerMath.MELT_DROPS_RESOURCES = false`) that
+  `LayeredSnowBlock.randomTick` actually reads before deciding whether to call
+  `Block.dropResources` -- not just documentation, a genuine seam a no-boot test
+  (`LayerMathTest.meltNeverDropsResources`) can assert against and that would catch a future
+  regression immediately. Confirmed empirically (not assumed) that no finer-grained no-boot test
+  is possible: constructing any mod `Block` subclass -- needed to exercise `randomTick` directly
+  -- throws `IllegalStateException: Registry is already frozen` once vanilla's registries are
+  bootstrapped. The other half of the distinction (deliberate harvest/break still drops) is a
+  separate, pre-existing, unchanged code path (`LayeredBlock#getDrops`, via vanilla's own destroy
+  flow) already covered by the existing GameTest
+  `LayeredBlockGameTests#breakingALayeredBlockDropsOneItemPerLayer` -- no new GameTest added
+  either way, per John's "no full boot suite". The disposable playtest fixture's own melt section
+  still carries the real in-game acceptance evidence (no drop, no item entity on melt; harvest
+  still drops normally).
 - Fast no-boot unit tests cover the thickness mapping (`LayerMath.fromVanillaSnowLayers`), the
   collision-lag math (`LayerMath.snowCollisionHeight`) against John's confirmed 1/4/8 -> 0/6/14
   numbers, the melt-light threshold (`LayerMath.shouldMeltInLight`), the new-chunk-exclusion

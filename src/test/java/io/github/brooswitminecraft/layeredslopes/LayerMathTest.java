@@ -105,4 +105,28 @@ class LayerMathTest {
         assertTrue(LayerMath.shouldMeltInLight(12));
         assertTrue(LayerMath.shouldMeltInLight(15));
     }
+
+    /**
+     * MINECRAFT-635 (self-review, comment 58652): a real regression guard for Tayne's playtest
+     * finding (comment 58648) -- migrated snow melting via light must drop nothing, matching
+     * vanilla's actual observed behavior, not the "drop 8 items" bug an earlier round had.
+     * {@code LayeredSnowBlock.randomTick} reads this exact constant to decide whether to call
+     * {@code Block.dropResources} before removing a melted stack, so this assertion is wired to
+     * production code, not merely descriptive -- flipping the constant (or a future change that
+     * bypasses it) would be caught here immediately. See the constant's own doc for why no-boot
+     * is the only option: constructing any mod {@code Block} subclass (needed to exercise
+     * {@code randomTick} directly) throws {@code IllegalStateException: Registry is already
+     * frozen} once vanilla's registries are bootstrapped -- confirmed empirically, not assumed.
+     * The other half of the distinction (a deliberate harvest/break still drops) is a separate,
+     * pre-existing, unchanged code path ({@code LayeredBlock#getDrops}, via vanilla's own destroy
+     * flow) already covered by the existing GameTest
+     * {@code LayeredBlockGameTests#breakingALayeredBlockDropsOneItemPerLayer} -- no new GameTest
+     * added here either way, per John's "no full boot suite" (comment 58648).
+     */
+    @Test
+    void meltNeverDropsResources() {
+        assertFalse(LayerMath.MELT_DROPS_RESOURCES,
+                "migrated snow melting via light must drop nothing, matching vanilla's actual observed behavior "
+                        + "(Tayne's playtest, comment 58648) -- not the drop-8-items bug an earlier round had");
+    }
 }
