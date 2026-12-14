@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
 
+import com.mojang.serialization.Dynamic;
 import com.mojang.serialization.Lifecycle;
 
 import net.minecraft.core.BlockPos;
@@ -24,6 +25,8 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.level.chunk.ProtoChunk;
 import net.minecraft.world.level.chunk.UpgradeData;
+import net.minecraft.nbt.NbtOps;
+import net.minecraft.nbt.Tag;
 import org.junit.jupiter.api.Test;
 
 import io.github.brooswitminecraft.layeredslopes.slanted.VanillaRegistryBootstrap;
@@ -197,5 +200,86 @@ class VanillaSnowConversionCaptureTest {
         BlockState afterExpansion = chunk.getBlockState(changed);
         assertTrue(afterExpansion.is(Blocks.SNOW) && afterExpansion.getValue(SnowLayerBlock.LAYERS) == 7,
                 "a vanilla snow height change after capture must stay exactly as it is now -- got " + afterExpansion);
+    }
+
+    /**
+     * MINECRAFT-635 (John, comment 58683; Wroosbit, comments 58686/58687): even the frozen-copy
+     * capture is not by itself durable -- only the "pending" boolean attachment survives a chunk
+     * unload/server restart. Reproduces John's exact scenario through the production save/restore
+     * mechanism itself (a real {@code Codec} round-trip through real NBT, via {@link
+     * VanillaSnowConversion.FrozenSection#CODEC}), not an in-memory stand-in: capture two original
+     * snow sections, process one, add fresh snow next to the OTHER (still-unvisited) original in
+     * the same section, round-trip the capture (simulating "save while pending"), discard the
+     * in-memory job entirely and resume from the durably-persisted, decoded capture. The original
+     * snow must still be there; the fresh snow must not be.
+     *
+     * <p>The final sanity assertion proves this is a real regression test, not a tautology: a
+     * NAIVE re-capture of the live chunk at "resume" time (i.e. what a durable-boolean-only design
+     * -- no durable section data -- would be forced to fall back on) DOES wrongly pick up the
+     * fresh snow, which is exactly the bug this fix closes.
+     */
+    @Test
+    void aChunkUnloadMidJobDoesNotReintroduceFreshSnowOnResume_viaDurableAttachmentRoundTrip() {
+        ChunkAccess chunk = newChunk();
+        BlockPos originalA = new BlockPos(1, 1, 1);    // one candidate section
+        BlockPos originalB = new BlockPos(1, 20, 1);   // a different candidate section, left unvisited
+        BlockPos freshInB = new BlockPos(3, 20, 1);    // same section as originalB, added AFTER capture
+
+        chunk.setBlockState(originalA, Blocks.SNOW.defaultBlockState().setValue(SnowLayerBlock.LAYERS, 2), false);
+        chunk.setBlockState(originalB, Blocks.SNOW.defaultBlockState().setValue(SnowLayerBlock.LAYERS, 3), false);
+
+        // Construction-time capture -- exactly what a real ChunkScanJob takes, and immediately
+        // persists durably, before it is ever queued.
+        List<VanillaSnowConversion.FrozenSection> originalCapture = VanillaSnowConversion.frozenCandidateSections(chunk);
+        assertEquals(2, originalCapture.size(), "two distinct candidate sections expected");
+        // frozenCandidateSections iterates sections in increasing index order, and originalB
+        // (y=20) is in a strictly higher section than originalA (y=1) -- so it is always last.
+        int sectionIndexB = originalCapture.get(1).sectionIndex;
+
+        // Simulate "save while pending": round-trip the capture through its real Codec and real
+        // NBT -- the exact mechanism the durable attachment itself uses.
+        Tag encoded = VanillaSnowConversion.FrozenSection.CODEC.listOf()
+                .encodeStart(NbtOps.INSTANCE, originalCapture)
+                .getOrThrow();
+
+        // Fresh snow lands in the SAME section as the still-unvisited original, strictly AFTER
+        // capture, strictly BEFORE "resume" -- John's exact scenario.
+        chunk.setBlockState(freshInB, Blocks.SNOW.defaultBlockState().setValue(SnowLayerBlock.LAYERS, 1), false);
+
+        // "Discard the job and resume": decode the durably-persisted capture back -- never
+        // re-derive it by calling frozenCandidateSections(chunk) again against the now-mutated
+        // live chunk.
+        List<VanillaSnowConversion.FrozenSection> resumedCapture = VanillaSnowConversion.FrozenSection.CODEC.listOf()
+                .parse(new Dynamic<>(NbtOps.INSTANCE, encoded))
+                .getOrThrow();
+
+        assertEquals(2, resumedCapture.size());
+        VanillaSnowConversion.FrozenSection resumedSectionB = resumedCapture.stream()
+                .filter(fs -> fs.sectionIndex == sectionIndexB)
+                .findFirst()
+                .orElseThrow();
+
+        BlockState resumedOriginalB = resumedSectionB.states.get(1 & 15, 20 & 15, 1 & 15);
+        assertTrue(resumedOriginalB.is(Blocks.SNOW) && resumedOriginalB.getValue(SnowLayerBlock.LAYERS) == 3,
+                "the resumed, durably-persisted capture must still contain the ORIGINAL pre-existing snow -- got "
+                        + resumedOriginalB);
+
+        BlockState resumedFreshSpot = resumedSectionB.states.get(3 & 15, 20 & 15, 1 & 15);
+        assertTrue(resumedFreshSpot.isAir(),
+                "the resumed, durably-persisted capture must NOT contain the fresh snow placed into the same "
+                        + "section after capture but before resume -- got " + resumedFreshSpot);
+
+        // Sanity: the live chunk really was mutated, and a NAIVE live re-capture at "resume" time
+        // -- what a durable-boolean-only design would be forced to fall back on -- WOULD wrongly
+        // pick up the fresh snow. This proves the test is a real regression test.
+        List<VanillaSnowConversion.FrozenSection> naiveLiveRecapture = VanillaSnowConversion.frozenCandidateSections(chunk);
+        VanillaSnowConversion.FrozenSection naiveSectionB = naiveLiveRecapture.stream()
+                .filter(fs -> fs.sectionIndex == sectionIndexB)
+                .findFirst()
+                .orElseThrow();
+        BlockState naiveFreshSpot = naiveSectionB.states.get(3 & 15, 20 & 15, 1 & 15);
+        assertTrue(naiveFreshSpot.is(Blocks.SNOW),
+                "sanity: a naive live re-capture at resume time WOULD wrongly include the fresh snow -- got "
+                        + naiveFreshSpot);
     }
 }

@@ -1,5 +1,7 @@
 package io.github.brooswitminecraft.layeredslopes;
 
+import java.util.List;
+
 import com.mojang.serialization.Codec;
 
 import net.neoforged.bus.api.IEventBus;
@@ -52,6 +54,49 @@ public final class LayeredSlopesAttachments {
             ATTACHMENT_TYPES.register(
                     "vanilla_snow_migration_pending",
                     () -> AttachmentType.builder(() -> Boolean.TRUE).serialize(Codec.BOOL).build());
+
+    /**
+     * MINECRAFT-635 (John, comment 58683; Wroosbit, comments 58686/58687): {@link
+     * #VANILLA_SNOW_MIGRATION_PENDING} alone is not enough to make a mid-scan {@code
+     * VanillaSnowConversion.ChunkScanJob} durable -- it only records WHETHER a chunk's migration
+     * decision is final, never WHAT a job in progress had already captured as "pre-existing" when
+     * it was interrupted by a chunk unload or server restart. Without this, resuming after such an
+     * unload/restart would have no choice but to re-derive the capture from the live chunk at
+     * resume time -- which, by then, could include fresh snow a player or weather placed into a
+     * not-yet-visited section during the gap, reintroducing the exact "future snowfall must stay
+     * out of scope" violation the rest of this feature already closes for ordinary tick-scheduling
+     * delay.
+     *
+     * <p>This attachment durably persists the actual frozen section content itself: each entry is
+     * one {@code VanillaSnowConversion.FrozenSection} (a section index paired with a real, cheap
+     * {@link net.minecraft.world.level.chunk.PalettedContainer#copy()} of that section's block
+     * storage, serialized via vanilla's own ready-made {@code PalettedContainer#codecRW} -- see
+     * {@code VanillaSnowConversion.FrozenSection#CODEC}'s own doc). A {@code ChunkScanJob} checks
+     * this attachment FIRST, before ever calling {@code frozenCandidateSections} against the live
+     * chunk: a non-empty value means this chunk's job is resuming, and the durably-persisted
+     * capture (taken at the ORIGINAL construction time) is used verbatim; only when this
+     * attachment is still empty does the job take a fresh live capture, immediately persisting it
+     * here before it is ever queued, so there is no window in which an in-memory-only capture
+     * could exist and then be lost to an unload.
+     *
+     * <p>Default is the empty list, {@code List.of()} -- deliberately the SAME retrofit-safe
+     * polarity reasoning as {@link #VANILLA_SNOW_MIGRATION_PENDING}'s own default, not its
+     * opposite: that attachment defaults to "still pending" ({@code true}) because the thing it
+     * guards (whether this chunk's vanilla snow has ever been considered at all) must retrofit
+     * onto every pre-existing save. This attachment guards something narrower and point-in-time --
+     * "is there an in-flight job's capture to resume" -- and a chunk that predates this attachment
+     * entirely, or one whose job already finished and sealed, both genuinely have nothing to
+     * resume; an empty list is the correct, unambiguous reading for both, and {@code
+     * ChunkScanJob#seal} explicitly resets it back to empty once a chunk's migration is finally
+     * decided, so a sealed chunk's save file never carries stale captured section data forever for
+     * no reason.
+     */
+    public static final DeferredHolder<AttachmentType<?>, AttachmentType<List<VanillaSnowConversion.FrozenSection>>>
+            VANILLA_SNOW_FROZEN_CAPTURE = ATTACHMENT_TYPES.register(
+                    "vanilla_snow_frozen_capture",
+                    () -> AttachmentType.builder(() -> (List<VanillaSnowConversion.FrozenSection>) List.<VanillaSnowConversion.FrozenSection>of())
+                            .serialize(VanillaSnowConversion.FrozenSection.CODEC.listOf())
+                            .build());
 
     private LayeredSlopesAttachments() {}
 

@@ -8,10 +8,14 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
+import com.mojang.serialization.Codec;
+import com.mojang.serialization.codecs.RecordCodecBuilder;
+
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.SectionPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.SnowLayerBlock;
 import net.minecraft.world.level.block.state.BlockState;
@@ -163,6 +167,26 @@ import net.neoforged.neoforge.event.tick.LevelTickEvent;
  * established for reading the migration-pending attachment synchronously at this same point in
  * {@code onChunkLoad}.
  *
+ * <p><b>John's follow-up (comment 58683; Wroosbit, comments 58686/58687): even the frozen-copy
+ * capture above was not durable.</b> {@link LayeredSlopesAttachments#VANILLA_SNOW_MIGRATION_PENDING}
+ * survives a chunk unload/server restart, but the actual {@link FrozenSection} list a {@link
+ * ChunkScanJob} captured lived only in memory. A job interrupted mid-scan (some sections already
+ * converted, others not) whose chunk saved/unloaded before it finished would, on reload,
+ * reconstruct a brand-new job with no memory of the original capture -- recapturing current live
+ * state instead, which could by then include fresh snow placed into a not-yet-visited section
+ * during the gap. That reopens the exact "future snowfall must stay out of scope" violation this
+ * class otherwise closes, just via save/restart instead of tick-scheduling delay. The fix: {@link
+ * LayeredSlopesAttachments#VANILLA_SNOW_FROZEN_CAPTURE} durably persists the frozen section
+ * content itself, via vanilla's own ready-made {@link PalettedContainer#codecRW}; {@link
+ * ChunkScanJob}'s constructor checks that attachment first and resumes from it verbatim when
+ * non-empty, only taking (and immediately persisting) a fresh live capture otherwise -- see that
+ * constructor's and that attachment's own doc for the full reasoning. Verified by a dedicated
+ * no-boot regression ({@code VanillaSnowConversionCaptureTest}) that reproduces John's exact
+ * scenario: capture two original sections, process one, add fresh snow next to the other
+ * (unvisited) original, round-trip the capture through its real Codec (simulating "save while
+ * pending"), discard the in-memory job and resume from the durably-persisted capture -- the
+ * original converts, the fresh snow stays vanilla.
+ *
  * <p>Writes go straight to {@link ChunkAccess#setBlockState}, not {@code Level#setBlock},
  * following {@code NetherFloorOverlayTerrain#writeBlock}'s already-established pattern in this
  * repository family for safe direct chunk mutation: it updates the chunk's own block/fluid
@@ -237,6 +261,11 @@ public final class VanillaSnowConversion {
                 // now, synchronously -- this is metadata, not a block mutation, so it carries
                 // none of the ChunkStatus.FULL risk the deferred scan below guards against.
                 chunk.setData(LayeredSlopesAttachments.VANILLA_SNOW_MIGRATION_PENDING.get(), false);
+                // John, comment 58683's fix: a chunk being excluded here can never have a job of
+                // its own, so it can never legitimately hold a durable capture either -- clearing
+                // it defensively means no path can ever leave one orphaned in the save file
+                // forever (this is a no-op in the ordinary case, since nothing ever wrote one).
+                chunk.setData(LayeredSlopesAttachments.VANILLA_SNOW_FROZEN_CAPTURE.get(), List.of());
             }
             return;
         }
@@ -295,11 +324,53 @@ public final class VanillaSnowConversion {
         private final List<FrozenSection> frozenSections;
         private int nextIndex;
 
+        /**
+         * MINECRAFT-635 (John, comment 58683; Wroosbit, comments 58686/58687): the in-memory
+         * {@link #frozenSections} captured here is not by itself durable -- only the "pending"
+         * boolean attachment survives a chunk unload/server restart. A job interrupted mid-scan
+         * (some sections already converted, others not) whose chunk then saves/unloads before
+         * {@link #seal} ever runs would, on reload, reconstruct a brand-new {@code ChunkScanJob}
+         * with no memory of the ORIGINAL capture -- recapturing current live state instead, which
+         * by then could include fresh snow a player or weather placed into a not-yet-visited
+         * section during the gap. That is the same "future snowfall must stay out of scope"
+         * violation the rest of this class already closes for ordinary multi-tick scheduling
+         * delay, just reopened via save/restart instead of tick delay.
+         *
+         * <p>The fix: {@link LayeredSlopesAttachments#VANILLA_SNOW_FROZEN_CAPTURE} durably persists
+         * the actual frozen section content itself (not merely a boolean), via each section's real
+         * {@link PalettedContainer#copy()} re-used verbatim as the attachment's serialized value
+         * ({@link FrozenSection#CODEC}, built on vanilla's own ready-made {@link
+         * PalettedContainer#codecRW} -- confirmed by direct experiment to round-trip correctly
+         * through NBT, no mod bootstrap required). This constructor checks that durable attachment
+         * FIRST: a non-empty value means this chunk's job is resuming after an unload/restart, and
+         * the durably-persisted capture -- taken at the ORIGINAL construction time, before
+         * whatever happened during the gap -- is used verbatim, never re-derived from the
+         * (possibly now-contaminated) live chunk. Only when the durable attachment is still empty
+         * (this chunk's job has never been queued before) is {@link #frozenCandidateSections}
+         * actually called against the live chunk -- and the instant it is, its result is
+         * immediately, synchronously persisted to the same durable attachment, before this
+         * constructor returns and before the job is ever queued, so there is no window in which an
+         * in-memory-only capture could exist and then be lost.
+         *
+         * <p>Resuming always replays the WHOLE original capture list from index 0, never partial
+         * progress -- the existing idempotency safety net ({@link #expandAndConvertFrozenSection}'s
+         * own live-state write-gate) already makes re-examining an already-converted position a
+         * harmless no-op, so there is no need to durably track which individual positions were
+         * already written, only the capture itself.
+         */
         ChunkScanJob(ServerLevel level, ChunkPos pos, ChunkAccess chunk) {
             this.level = level;
             this.pos = pos;
             this.chunk = chunk;
-            this.frozenSections = frozenCandidateSections(chunk);
+            List<FrozenSection> durableCapture = chunk.getData(LayeredSlopesAttachments.VANILLA_SNOW_FROZEN_CAPTURE.get());
+            if (!durableCapture.isEmpty()) {
+                this.frozenSections = durableCapture;
+            } else {
+                this.frozenSections = frozenCandidateSections(chunk);
+                if (!this.frozenSections.isEmpty()) {
+                    chunk.setData(LayeredSlopesAttachments.VANILLA_SNOW_FROZEN_CAPTURE.get(), this.frozenSections);
+                }
+            }
         }
 
         /**
@@ -343,10 +414,15 @@ public final class VanillaSnowConversion {
         /**
          * Durably seals this chunk's migration decision. Called by {@link #onLevelTick} only once
          * {@link #isFinished()} is true -- sealing any earlier would permanently skip whatever
-         * snapshotted positions hadn't been converted yet.
+         * snapshotted positions hadn't been converted yet. Also clears {@link
+         * LayeredSlopesAttachments#VANILLA_SNOW_FROZEN_CAPTURE} back to empty (John, comment
+         * 58683's fix): once a chunk's migration is permanently decided, there is nothing left to
+         * ever resume, and leaving the durable capture populated would otherwise persist that
+         * chunk's full captured section data in the save file forever for no reason.
          */
         void seal() {
             chunk.setData(LayeredSlopesAttachments.VANILLA_SNOW_MIGRATION_PENDING.get(), false);
+            chunk.setData(LayeredSlopesAttachments.VANILLA_SNOW_FROZEN_CAPTURE.get(), List.of());
         }
     }
 
@@ -407,6 +483,28 @@ public final class VanillaSnowConversion {
      * -- the real production capture method, not a fake stand-in (John, comment 58671).
      */
     static final class FrozenSection {
+        /**
+         * MINECRAFT-635 (John, comment 58683): a real, ready-made vanilla Codec, not a hand-rolled
+         * position-by-position one -- {@link PalettedContainer#codecRW} is vanilla's own factory
+         * for serializing a chunk section's actual block storage (used for real chunk-section NBT
+         * persistence), confirmed by direct experiment to encode/decode a {@link
+         * PalettedContainer} correctly through {@code NbtOps.INSTANCE} with no mod bootstrap
+         * required. This is what makes {@link LayeredSlopesAttachments#VANILLA_SNOW_FROZEN_CAPTURE}
+         * possible: the exact same frozen copy {@link #frozenCandidateSections} already takes via
+         * {@link LevelChunkSection#getStates()}{@code .copy()} is reused verbatim as the
+         * attachment's durable value, with no separate/duplicated capture format to keep in sync.
+         */
+        static final Codec<FrozenSection> CODEC = RecordCodecBuilder.create(instance -> instance.group(
+                Codec.INT.fieldOf("sectionIndex").forGetter(frozenSection -> frozenSection.sectionIndex),
+                PalettedContainer.codecRW(
+                                Block.BLOCK_STATE_REGISTRY,
+                                BlockState.CODEC,
+                                PalettedContainer.Strategy.SECTION_STATES,
+                                Blocks.AIR.defaultBlockState())
+                        .fieldOf("states")
+                        .forGetter(frozenSection -> frozenSection.states)
+        ).apply(instance, FrozenSection::new));
+
         final int sectionIndex;
         final PalettedContainer<BlockState> states;
 

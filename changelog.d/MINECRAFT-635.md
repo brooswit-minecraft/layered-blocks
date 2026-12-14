@@ -40,6 +40,23 @@ bump: minor
   predicate; a hand-crafted stack is unaffected.
 
 ### Fixed
+- John (comment 58683), Wroosbit (comments 58686/58687): the in-memory frozen-section capture a
+  `ChunkScanJob` takes at construction was not itself durable -- only the `vanilla_snow_migration_
+  pending` boolean attachment survived a chunk unload/server restart. A job interrupted mid-scan
+  (some sections already converted, others not) whose chunk saved/unloaded before it finished
+  would, on reload, reconstruct a brand-new job with no memory of the original capture --
+  re-deriving it from the live chunk instead, which by then could include fresh snow a player or
+  weather placed into a not-yet-visited section during the gap, reopening the exact "future
+  snowfall must stay out of scope" violation already closed for ordinary tick-scheduling delay. A
+  new durable attachment, `vanilla_snow_frozen_capture`, now persists the actual frozen section
+  content itself (each entry a section index paired with its real `PalettedContainer` copy,
+  serialized via vanilla's own ready-made `PalettedContainer#codecRW` -- confirmed by direct
+  experiment to round-trip correctly through NBT with no mod bootstrap required). A `ChunkScanJob`
+  checks this attachment first: a non-empty value means it is resuming, and the durably-persisted
+  capture is used verbatim; only when empty does it take (and immediately, synchronously persist)
+  a fresh live capture. The attachment is cleared back to empty once a chunk's migration is
+  finally sealed, and defensively cleared on the new-chunk-exclusion path too, so no chunk ever
+  carries stale captured section data in its save file forever for no reason.
 - Self-review/Wroosbit (comments 58674/58676): the deferred per-position write fired unconditionally
   off the FROZEN captured state alone, never re-checking the LIVE cell. If a player replaced that
   exact position (or its vanilla snow height legitimately changed) between capture and that
@@ -137,6 +154,18 @@ bump: minor
   not accumulate an entry per level that has ever unloaded.
 
 ### Testing
+- New no-boot regression (John, comment 58683: "process one of two original snow sections, add
+  fresh snow next to the unvisited original, save while pending, discard the job and resume"):
+  `VanillaSnowConversionCaptureTest.aChunkUnloadMidJobDoesNotReintroduceFreshSnowOnResume_
+  viaDurableAttachmentRoundTrip` captures two distinct candidate sections, round-trips that
+  capture through its real `FrozenSection#CODEC` and real NBT (the production save/restore
+  mechanism itself, not an in-memory stand-in), adds fresh snow into the same section as the
+  still-unvisited original strictly after capture but before "resume", then decodes the
+  durably-persisted capture back. Confirms the original snow is still present and the fresh snow
+  is not -- and, as a sanity check proving this is a real regression test, confirms a NAIVE live
+  re-capture at "resume" time (what a durable-boolean-only design would be forced to fall back on)
+  DOES wrongly pick up the fresh snow. No new Minecraft-boot GameTest added; the required count
+  stays at **9**.
 - Two new no-boot cases in `VanillaSnowConversionCaptureTest` for the live-state write-gate fix
   above: a live replacement with a totally different block, and a live vanilla-snow height change,
   both made strictly between capture and the deferred write -- both must be preserved exactly,
