@@ -98,6 +98,40 @@ public final class LayeredSlopesAttachments {
                             .serialize(VanillaSnowConversion.FrozenSection.CODEC.listOf())
                             .build());
 
+    /**
+     * MINECRAFT-635 (Wroosbit, PR review on d4b8e93: "empty durable capture is indistinguishable
+     * from 'never captured'"). {@link #VANILLA_SNOW_FROZEN_CAPTURE}'s own default -- the empty
+     * list -- is also the real, legitimate capture result for an ORDINARY pre-existing chunk that
+     * genuinely has no vanilla snow at all. Checking that attachment's emptiness alone to decide
+     * "has a capture already been taken for this chunk's current job" therefore cannot tell those
+     * two cases apart: a snow-free chunk whose job is queued, then dropped as stale (chunk unloads
+     * before it is ever serviced) BEFORE {@code ChunkScanJob#seal} runs, leaves both attachments
+     * exactly as they would read for a chunk that has never been looked at: {@code
+     * VANILLA_SNOW_MIGRATION_PENDING} still {@code true} (never sealed), and {@code
+     * VANILLA_SNOW_FROZEN_CAPTURE} still empty (nothing to write for a snow-free capture). The next
+     * load reconstructs a fresh {@code ChunkScanJob}, reads this same "empty == never captured"
+     * signal, and takes a brand-new LIVE capture -- which can by then legitimately include snow a
+     * player or weather placed into that same chunk during the gap between the stale drop and this
+     * reload, reopening the exact "future snowfall must stay out of scope" violation the rest of
+     * this class closes everywhere else.
+     *
+     * <p>This attachment breaks that ambiguity: it durably records, independently of what the
+     * capture list itself contains, whether THIS chunk's current pending job has ever actually run
+     * its one-time capture step at all. {@code ChunkScanJob}'s constructor checks THIS attachment
+     * first, never the capture list's emptiness, to decide whether to resume (verbatim, even if
+     * the resumed list is legitimately empty) or to take a fresh capture. The fresh-capture branch
+     * sets this {@code true} in the same synchronous step that persists {@link
+     * #VANILLA_SNOW_FROZEN_CAPTURE}, including when that capture turns out to be empty -- so a
+     * snow-free chunk's "there is genuinely nothing to capture" decision is itself made durable,
+     * exactly once, and never re-derived from live state on a later resume. {@code
+     * ChunkScanJob#seal} resets this back to {@code false} alongside the capture list, for the same
+     * "nothing left to ever resume" reasoning that attachment's own doc already gives.
+     */
+    public static final DeferredHolder<AttachmentType<?>, AttachmentType<Boolean>> VANILLA_SNOW_CAPTURE_TAKEN =
+            ATTACHMENT_TYPES.register(
+                    "vanilla_snow_capture_taken",
+                    () -> AttachmentType.builder(() -> Boolean.FALSE).serialize(Codec.BOOL).build());
+
     private LayeredSlopesAttachments() {}
 
     public static void register(IEventBus modEventBus) {

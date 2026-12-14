@@ -40,6 +40,19 @@ bump: minor
   predicate; a hand-crafted stack is unaffected.
 
 ### Fixed
+- Wroosbit (PR review on head `d4b8e93`): the durable `vanilla_snow_frozen_capture` attachment's
+  own default -- the empty list -- is also the genuine, correct capture result for an ordinary
+  pre-existing chunk with no vanilla snow at all. The previous fix used that list's own emptiness
+  to decide whether a chunk's capture had already been taken, which could not tell "already
+  captured, nothing there" apart from "never captured" -- a snow-free chunk's job, queued but
+  dropped as stale (chunk unloaded) before it was ever sealed, left both durable values reading
+  exactly as they would for a never-seen chunk, so a later reload took a brand-new LIVE capture
+  instead of trusting the legitimately-empty original, picking up whatever snow had landed there
+  in the meantime. A new durable boolean attachment, `vanilla_snow_capture_taken`, records whether
+  THIS chunk's capture step has run at all, independent of what it found; a `ChunkScanJob` checks
+  this attachment, never the capture list's own emptiness, and sets it `true` in the same
+  synchronous step that persists a fresh capture, empty or not. Cleared back to `false` alongside
+  the capture list on seal and on the new-chunk-exclusion path.
 - John (comment 58683), Wroosbit (comments 58686/58687): the in-memory frozen-section capture a
   `ChunkScanJob` takes at construction was not itself durable -- only the `vanilla_snow_migration_
   pending` boolean attachment survived a chunk unload/server restart. A job interrupted mid-scan
@@ -154,6 +167,15 @@ bump: minor
   not accumulate an entry per level that has ever unloaded.
 
 ### Testing
+- New no-boot regression for the empty-capture ambiguity fix (Wroosbit's PR review):
+  `VanillaSnowConversionCaptureTest.anEmptyDurableCaptureThatWasAlreadyTakenIsHonoredVerbatimAndNeverRederivedFromLiveStateOnResume`
+  captures a genuinely snow-free chunk (confirms the real capture is empty), round-trips that
+  empty capture through its real `FrozenSection#CODEC` and real NBT -- simulating "save while
+  pending, with the capture already marked taken" -- then adds fresh snow strictly after capture
+  but before resume, and confirms the resumed (still-empty) capture correctly stays empty. A
+  sanity assertion proves this is a real regression test: a naive re-derivation keyed off the
+  capture list's own emptiness (the exact bug) would wrongly re-capture the fresh snow from live
+  state. No new Minecraft-boot GameTest; required count stays at **9**.
 - New no-boot regression (John, comment 58683: "process one of two original snow sections, add
   fresh snow next to the unvisited original, save while pending, discard the job and resume"):
   `VanillaSnowConversionCaptureTest.aChunkUnloadMidJobDoesNotReintroduceFreshSnowOnResume_

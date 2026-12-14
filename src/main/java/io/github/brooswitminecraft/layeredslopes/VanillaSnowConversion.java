@@ -187,6 +187,21 @@ import net.neoforged.neoforge.event.tick.LevelTickEvent;
  * pending"), discard the in-memory job and resume from the durably-persisted capture -- the
  * original converts, the fresh snow stays vanilla.
  *
+ * <p><b>Wroosbit's PR review on that fix's own head (d4b8e93): the durable capture's emptiness
+ * was itself an ambiguous signal.</b> {@link LayeredSlopesAttachments#VANILLA_SNOW_FROZEN_CAPTURE}'s
+ * default -- empty -- is also the correct, real capture result for an ordinary pre-existing chunk
+ * that genuinely has no vanilla snow anywhere in it. The previous fix used that list's own
+ * emptiness to decide whether to resume a durable capture or take a fresh one, which could not
+ * distinguish "already captured, and there was truly nothing to capture" from "never captured at
+ * all" -- a snow-free chunk's job, queued but dropped as stale before {@link ChunkScanJob#seal}
+ * ever ran, left both durable values reading exactly as they would for a chunk that had never been
+ * looked at, so a later reload took a brand-new LIVE capture instead of trusting the (legitimately
+ * empty) original, picking up whatever snow had landed there in the meantime. The fix: {@link
+ * LayeredSlopesAttachments#VANILLA_SNOW_CAPTURE_TAKEN}, a separate durable boolean that records
+ * whether THIS chunk's capture step has run at all, independent of what it found -- {@link
+ * ChunkScanJob}'s constructor checks this, never the capture list's emptiness, and sets it {@code
+ * true} in the same synchronous step that persists a fresh capture, empty or not.
+ *
  * <p>Writes go straight to {@link ChunkAccess#setBlockState}, not {@code Level#setBlock},
  * following {@code NetherFloorOverlayTerrain#writeBlock}'s already-established pattern in this
  * repository family for safe direct chunk mutation: it updates the chunk's own block/fluid
@@ -266,6 +281,7 @@ public final class VanillaSnowConversion {
                 // it defensively means no path can ever leave one orphaned in the save file
                 // forever (this is a no-op in the ordinary case, since nothing ever wrote one).
                 chunk.setData(LayeredSlopesAttachments.VANILLA_SNOW_FROZEN_CAPTURE.get(), List.of());
+                chunk.setData(LayeredSlopesAttachments.VANILLA_SNOW_CAPTURE_TAKEN.get(), false);
             }
             return;
         }
@@ -357,19 +373,28 @@ public final class VanillaSnowConversion {
          * own live-state write-gate) already makes re-examining an already-converted position a
          * harmless no-op, so there is no need to durably track which individual positions were
          * already written, only the capture itself.
+         *
+         * <p>Wroosbit (PR review on d4b8e93): checking {@code durableCapture.isEmpty()} alone
+         * cannot tell "this chunk's capture was already taken, and it genuinely found no snow"
+         * apart from "this chunk's capture has never been taken at all" -- both read back as an
+         * empty list. {@link LayeredSlopesAttachments#VANILLA_SNOW_CAPTURE_TAKEN} resolves that
+         * ambiguity directly: it is the thing actually checked here, never the capture list's own
+         * emptiness, and is set {@code true} in the same synchronous step as the fresh capture is
+         * persisted -- including when that fresh capture is empty -- so a genuinely snow-free
+         * chunk's "nothing to capture" decision is itself made durable and is never silently
+         * re-derived from live state on a later resume.
          */
         ChunkScanJob(ServerLevel level, ChunkPos pos, ChunkAccess chunk) {
             this.level = level;
             this.pos = pos;
             this.chunk = chunk;
-            List<FrozenSection> durableCapture = chunk.getData(LayeredSlopesAttachments.VANILLA_SNOW_FROZEN_CAPTURE.get());
-            if (!durableCapture.isEmpty()) {
-                this.frozenSections = durableCapture;
+            boolean captureTaken = chunk.getData(LayeredSlopesAttachments.VANILLA_SNOW_CAPTURE_TAKEN.get());
+            if (captureTaken) {
+                this.frozenSections = chunk.getData(LayeredSlopesAttachments.VANILLA_SNOW_FROZEN_CAPTURE.get());
             } else {
                 this.frozenSections = frozenCandidateSections(chunk);
-                if (!this.frozenSections.isEmpty()) {
-                    chunk.setData(LayeredSlopesAttachments.VANILLA_SNOW_FROZEN_CAPTURE.get(), this.frozenSections);
-                }
+                chunk.setData(LayeredSlopesAttachments.VANILLA_SNOW_FROZEN_CAPTURE.get(), this.frozenSections);
+                chunk.setData(LayeredSlopesAttachments.VANILLA_SNOW_CAPTURE_TAKEN.get(), true);
             }
         }
 
@@ -415,14 +440,17 @@ public final class VanillaSnowConversion {
          * Durably seals this chunk's migration decision. Called by {@link #onLevelTick} only once
          * {@link #isFinished()} is true -- sealing any earlier would permanently skip whatever
          * snapshotted positions hadn't been converted yet. Also clears {@link
-         * LayeredSlopesAttachments#VANILLA_SNOW_FROZEN_CAPTURE} back to empty (John, comment
-         * 58683's fix): once a chunk's migration is permanently decided, there is nothing left to
-         * ever resume, and leaving the durable capture populated would otherwise persist that
-         * chunk's full captured section data in the save file forever for no reason.
+         * LayeredSlopesAttachments#VANILLA_SNOW_FROZEN_CAPTURE} back to empty and {@link
+         * LayeredSlopesAttachments#VANILLA_SNOW_CAPTURE_TAKEN} back to {@code false} (John, comment
+         * 58683's fix; Wroosbit's follow-up on {@code VANILLA_SNOW_CAPTURE_TAKEN} itself): once a
+         * chunk's migration is permanently decided, there is nothing left to ever resume, and
+         * leaving either durable value set would otherwise persist stale state in the save file
+         * forever for no reason.
          */
         void seal() {
             chunk.setData(LayeredSlopesAttachments.VANILLA_SNOW_MIGRATION_PENDING.get(), false);
             chunk.setData(LayeredSlopesAttachments.VANILLA_SNOW_FROZEN_CAPTURE.get(), List.of());
+            chunk.setData(LayeredSlopesAttachments.VANILLA_SNOW_CAPTURE_TAKEN.get(), false);
         }
     }
 

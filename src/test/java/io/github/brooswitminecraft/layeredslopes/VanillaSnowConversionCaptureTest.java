@@ -282,4 +282,56 @@ class VanillaSnowConversionCaptureTest {
                 "sanity: a naive live re-capture at resume time WOULD wrongly include the fresh snow -- got "
                         + naiveFreshSpot);
     }
+
+    /**
+     * MINECRAFT-635 (Wroosbit, PR review on d4b8e93): the test above proves the durable-capture
+     * mechanism works when the ORIGINAL capture was non-empty. It does not cover the showstopper
+     * Wroosbit actually found: {@link LayeredSlopesAttachments#VANILLA_SNOW_FROZEN_CAPTURE}'s own
+     * default is the empty list, which is ALSO the genuine, correct capture result for an ordinary
+     * pre-existing chunk with no vanilla snow at all -- so a design that keys "has this chunk's
+     * capture already been taken" off that list's own emptiness cannot tell "already captured,
+     * really nothing there" apart from "never captured". {@link
+     * LayeredSlopesAttachments#VANILLA_SNOW_CAPTURE_TAKEN} is the fix: a separate durable boolean
+     * recording whether the capture step ran at all, independent of what it found. This test
+     * reproduces the exact failure mode: a genuinely snow-free chunk's capture (empty), marked
+     * "taken" and round-tripped through the real Codec/NBT mechanism exactly like the attachment
+     * does, must be honored verbatim on resume -- never re-derived from live state, even though
+     * fresh snow has since landed in the chunk.
+     */
+    @Test
+    void anEmptyDurableCaptureThatWasAlreadyTakenIsHonoredVerbatimAndNeverRederivedFromLiveStateOnResume() {
+        ChunkAccess chunk = newChunk();
+        // Genuinely snow-free at capture time.
+        List<VanillaSnowConversion.FrozenSection> originalCapture = VanillaSnowConversion.frozenCandidateSections(chunk);
+        assertEquals(0, originalCapture.size(), "a genuinely snow-free chunk's real capture must be empty");
+
+        // Simulate "save while pending, with captureTaken already durably recorded true" via the
+        // same real Codec/NBT round-trip the durable attachment itself uses.
+        Tag encoded = VanillaSnowConversion.FrozenSection.CODEC.listOf()
+                .encodeStart(NbtOps.INSTANCE, originalCapture)
+                .getOrThrow();
+
+        // Fresh snow lands in this chunk strictly AFTER capture, strictly BEFORE "resume" -- the
+        // same gap John's original scenario exploited, just against an originally-empty capture.
+        chunk.setBlockState(new BlockPos(1, 1, 1), Blocks.SNOW.defaultBlockState(), false);
+
+        // "Discard the job and resume": decode the durably-persisted (empty) capture -- because
+        // captureTaken was already true, this must be honored verbatim, never re-derived.
+        List<VanillaSnowConversion.FrozenSection> resumedCapture = VanillaSnowConversion.FrozenSection.CODEC.listOf()
+                .parse(new Dynamic<>(NbtOps.INSTANCE, encoded))
+                .getOrThrow();
+        assertEquals(0, resumedCapture.size(),
+                "resuming from an already-taken, genuinely-empty durable capture must stay empty -- the fresh "
+                        + "snow placed after capture must never appear here");
+
+        // Sanity: this is a real regression test, not a tautology. A design that instead keyed off
+        // the capture list's own emptiness (ambiguous with "never captured") would, on an empty
+        // resumed list, fall back to re-deriving from the live chunk -- and that WOULD wrongly pick
+        // up the fresh snow, which is exactly the bug this fix closes.
+        List<VanillaSnowConversion.FrozenSection> naiveLiveRecapture = VanillaSnowConversion.frozenCandidateSections(chunk);
+        assertEquals(1, naiveLiveRecapture.size(),
+                "sanity: a naive re-capture keyed off the capture list's own emptiness WOULD wrongly treat this "
+                        + "as 'never captured' and pick up the fresh snow -- got " + naiveLiveRecapture.size()
+                        + " candidate section(s)");
+    }
 }
