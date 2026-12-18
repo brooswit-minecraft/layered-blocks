@@ -25,3 +25,6 @@ bin/
 .DS_Store
 Thumbs.db
 __pycache__/
+
+# Runtime logs from local GameTest server runs
+logs/

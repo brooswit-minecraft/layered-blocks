@@ -74,7 +74,7 @@ public class LayeredSlopesMod {
     public static final DeferredBlock<LayeredBlock> LAYERED_RED_SAND = registerLayered("layered_red_sand", Blocks.RED_SAND);
     public static final DeferredBlock<LayeredBlock> LAYERED_ICE = registerLayered("layered_ice", Blocks.ICE);
     public static final DeferredBlock<LayeredBlock> LAYERED_PACKED_ICE = registerLayered("layered_packed_ice", Blocks.PACKED_ICE);
-    public static final DeferredBlock<LayeredBlock> LAYERED_SNOW_BLOCK = registerLayered("layered_snow_block", Blocks.SNOW_BLOCK);
+    public static final DeferredBlock<LayeredBlock> LAYERED_SNOW_BLOCK = registerLayeredSnow("layered_snow_block", Blocks.SNOW_BLOCK);
     public static final DeferredBlock<LayeredBlock> LAYERED_COARSE_DIRT = registerLayered("layered_coarse_dirt", Blocks.COARSE_DIRT);
     public static final DeferredBlock<LayeredBlock> LAYERED_PODZOL = registerLayered("layered_podzol", Blocks.PODZOL);
     public static final DeferredBlock<LayeredBlock> LAYERED_MYCELIUM = registerLayered("layered_mycelium", Blocks.MYCELIUM);
@@ -213,9 +213,26 @@ public class LayeredSlopesMod {
                 BlockBehaviour.Properties.ofFullCopy(base).noOcclusion());
     }
 
+    /**
+     * MINECRAFT-635: like {@link #registerLayered}, but backed by {@link LayeredSnowBlock} so a
+     * cell {@link VanillaSnowConversion} actually migrates from vanilla thin snow can carry
+     * vanilla {@code SnowLayerBlock}'s collision-lag/melt-in-light quirks (gated on that class's
+     * own {@code MIGRATED} state property -- a hand-placed/crafted stack of this same material is
+     * unaffected, see {@link LayeredSnowBlock}'s class doc). {@code randomTicks()} is required
+     * for {@code randomTick} to ever fire at all -- it is a {@code Properties} flag read once at
+     * block-state construction (see {@code BlockBehaviour.BlockStateBase#isRandomlyTicking}), the
+     * same mechanism vanilla's own {@code Blocks.SNOW} registration relies on; every other layered
+     * material deliberately omits it.
+     */
+    private static DeferredBlock<LayeredBlock> registerLayeredSnow(String name, Block base) {
+        return BLOCKS.registerBlock(name, LayeredSnowBlock::new,
+                BlockBehaviour.Properties.ofFullCopy(base).noOcclusion().randomTicks());
+    }
+
     public LayeredSlopesMod(IEventBus modEventBus, ModContainer modContainer) {
         BLOCKS.register(modEventBus);
         ITEMS.register(modEventBus);
+        LayeredSlopesAttachments.register(modEventBus);
         modEventBus.addListener(this::addCreative);
         // MINECRAFT-625: opt-in switch for in-place slanted reshaping of the blocks above.
         // Must be SERVER (not COMMON): NeoForge's ConfigSync only transmits SERVER-type configs
@@ -245,6 +262,8 @@ public class LayeredSlopesMod {
         // excluded rather than silently wrong.
         NeoForge.EVENT_BUS.addListener(EventPriority.HIGHEST, this::beginServerTick);
         NeoForge.EVENT_BUS.addListener(this::logSlowColdBuildTicks);
+        // MINECRAFT-635: converts pre-existing vanilla thin snow in place as chunks load.
+        NeoForge.EVENT_BUS.register(VanillaSnowConversion.class);
         LOGGER.info("Layered Slopes loaded");
     }
 
