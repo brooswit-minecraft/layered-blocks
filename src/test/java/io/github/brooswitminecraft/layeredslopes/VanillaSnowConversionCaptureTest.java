@@ -55,11 +55,7 @@ import io.github.brooswitminecraft.layeredslopes.slanted.VanillaRegistryBootstra
  */
 class VanillaSnowConversionCaptureTest {
 
-    /**
-     * A real, minimal, no-boot {@code ChunkAccess}. Package-private helper, not a fake -- every
-     * object here is the genuine vanilla class.
-     */
-    private static ChunkAccess newChunk() {
+    static MappedRegistry<Biome> plainsRegistry() {
         VanillaRegistryBootstrap.ensure();
         MappedRegistry<Biome> fakeBiomeRegistry = new MappedRegistry<>(Registries.BIOME, Lifecycle.stable());
         Biome fakePlains = new Biome.BiomeBuilder()
@@ -77,7 +73,10 @@ class VanillaSnowConversionCaptureTest {
                 .build();
         fakeBiomeRegistry.register(Biomes.PLAINS, fakePlains, RegistrationInfo.BUILT_IN);
         fakeBiomeRegistry.freeze();
+        return fakeBiomeRegistry;
+    }
 
+    private static ChunkAccess newChunk() {
         LevelHeightAccessor heightAccessor = new LevelHeightAccessor() {
             @Override
             public int getHeight() {
@@ -90,7 +89,7 @@ class VanillaSnowConversionCaptureTest {
             }
         };
 
-        return new ProtoChunk(new ChunkPos(0, 0), UpgradeData.EMPTY, heightAccessor, fakeBiomeRegistry, null);
+        return new ProtoChunk(new ChunkPos(0, 0), UpgradeData.EMPTY, heightAccessor, plainsRegistry(), null);
     }
 
     @Test

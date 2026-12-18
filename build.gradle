@@ -96,7 +96,18 @@ dependencies {
     testRuntimeOnly "org.junit.platform:junit-platform-launcher"
 }
 
+// The resume test registers a block in the frozen vanilla registry. Keep that global
+// mutation in its own test JVM, never in the ordinary shared test worker.
+def snowResumeTest = tasks.register('snowResumeTest', Test) {
+    testClassesDirs = sourceSets.test.output.classesDirs
+    classpath = sourceSets.test.runtimeClasspath
+    include '**/VanillaSnowResumeTest.class'
+    useJUnitPlatform()
+}
+
 test {
+    dependsOn snowResumeTest
+    exclude '**/VanillaSnowResumeTest.class'
     useJUnitPlatform()
 }
 
