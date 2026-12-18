@@ -77,6 +77,10 @@ class VanillaSnowConversionCaptureTest {
     }
 
     private static ChunkAccess newChunk() {
+        return newChunk(-64);
+    }
+
+    private static ChunkAccess newChunk(int minY) {
         LevelHeightAccessor heightAccessor = new LevelHeightAccessor() {
             @Override
             public int getHeight() {
@@ -85,11 +89,35 @@ class VanillaSnowConversionCaptureTest {
 
             @Override
             public int getMinBuildHeight() {
-                return -64;
+                return minY;
             }
         };
 
         return new ProtoChunk(new ChunkPos(0, 0), UpgradeData.EMPTY, heightAccessor, plainsRegistry(), null);
+    }
+
+    @Test
+    void deferredConversionLeavesUnsupportedDeepSnowVanilla() {
+        ChunkAccess chunk = newChunk(-256);
+        BlockState snow = Blocks.SNOW.defaultBlockState().setValue(SnowLayerBlock.LAYERS, 4);
+        var supports = List.of(Blocks.AIR, Blocks.WATER, Blocks.LAVA);
+        BlockPos floor = new BlockPos(15, chunk.getMinBuildHeight(), 15);
+        chunk.setBlockState(floor, snow, false);
+        for (int x = 0; x < supports.size(); x++) {
+            BlockPos pos = new BlockPos(x, -200, 15);
+            chunk.setBlockState(pos.below(), Blocks.STONE.defaultBlockState(), false);
+            chunk.setBlockState(pos, snow, false);
+        }
+        var frozen = VanillaSnowConversion.frozenCandidateSections(chunk);
+        assertEquals(2, frozen.size());
+        for (int x = 0; x < supports.size(); x++) {
+            chunk.setBlockState(new BlockPos(x, -201, 15), supports.get(x).defaultBlockState(), false);
+        }
+        frozen.forEach(section -> VanillaSnowConversion.expandAndConvertFrozenSection(chunk, section));
+        assertEquals(snow, chunk.getBlockState(floor));
+        for (int x = 0; x < supports.size(); x++) {
+            assertEquals(snow, chunk.getBlockState(new BlockPos(x, -200, 15)));
+        }
     }
 
     @Test

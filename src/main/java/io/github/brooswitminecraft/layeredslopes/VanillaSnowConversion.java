@@ -611,11 +611,21 @@ public final class VanillaSnowConversion {
                         continue;
                     }
                     pos.set(minX + lx, baseY + ly, minZ + lz);
+                    if (pos.getY() <= chunk.getMinBuildHeight() || pos.getY() >= chunk.getMaxBuildHeight()) {
+                        continue; // Both the snow and its support must be inside this dimension.
+                    }
                     BlockState liveState = chunk.getBlockState(pos);
                     if (!liveState.equals(frozenState)) {
                         // Something changed this exact position since capture (a player's
                         // replacement block, or even a legitimate later snow-height change) --
                         // never overwrite it with the stale captured conversion.
+                        continue;
+                    }
+                    // Support can change independently while this section waits. Use the same
+                    // vanilla-style rule as migrated snow's tick, including a converted full stack.
+                    // The support is in this column; pass the captured chunk, never a loading Level.
+                    BlockPos below = pos.below();
+                    if (!LayeredSnowBlock.survivesOn(chunk.getBlockState(below), chunk, below)) {
                         continue;
                     }
                     int vanillaLayers = frozenState.getValue(SnowLayerBlock.LAYERS);
