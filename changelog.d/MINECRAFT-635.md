@@ -40,6 +40,16 @@ bump: minor
   predicate; a hand-crafted stack is unaffected.
 
 ### Fixed
+- PR review on head `7282b2c`: a chunk that unloaded and loaded again before its queued
+  conversion ran kept the old queued job, which then wrote into and sealed the detached chunk
+  instance while the loaded chunk stayed unmigrated. A queued job now checks that the chunk
+  loaded at its position is the exact instance it holds (a non-loading lookup), and a reload
+  replaces the queued job with one built from the new instance, which resumes from the same
+  durable capture.
+- A deferred write now also re-checks support below each captured snow cell, using the same
+  vanilla rule as migrated snow, and skips cells at the very bottom of the world. Snow whose
+  support turned to air, water or lava while it waited stays vanilla instead of converting and
+  then breaking.
 - Wroosbit (PR review on head `d4b8e93`): the durable `vanilla_snow_frozen_capture` attachment's
   own default -- the empty list -- is also the genuine, correct capture result for an ordinary
   pre-existing chunk with no vanilla snow at all. The previous fix used that list's own emptiness
@@ -167,6 +177,10 @@ bump: minor
   not accumulate an entry per level that has ever unloaded.
 
 ### Testing
+- `VanillaSnowResumeTest` (its own test JVM, `snowResumeTest`) covers resuming a half-finished
+  chunk from the saved capture, replaying without extra writes, and a reload before service:
+  two chunk instances at one position, where only the loaded instance is written and a job
+  holding the detached instance is dropped without writes.
 - New no-boot regression for the empty-capture ambiguity fix (Wroosbit's PR review):
   `VanillaSnowConversionCaptureTest.anEmptyDurableCaptureThatWasAlreadyTakenIsHonoredVerbatimAndNeverRederivedFromLiveStateOnResume`
   captures a genuinely snow-free chunk (confirms the real capture is empty), round-trips that

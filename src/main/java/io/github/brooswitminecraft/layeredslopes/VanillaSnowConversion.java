@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Function;
 
 import com.mojang.serialization.Codec;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
@@ -286,10 +287,53 @@ public final class VanillaSnowConversion {
             return;
         }
         ChunkPos pos = chunk.getPos();
-        Set<ChunkPos> queued = QUEUED.computeIfAbsent(level, ignored -> ConcurrentHashMap.newKeySet());
-        if (queued.add(pos)) {
-            PENDING.computeIfAbsent(level, ignored -> new ArrayDeque<>()).addLast(new ChunkScanJob(level, pos, chunk));
+        enqueue(
+                PENDING.computeIfAbsent(level, ignored -> new ArrayDeque<>()),
+                QUEUED.computeIfAbsent(level, ignored -> ConcurrentHashMap.newKeySet()),
+                new ChunkScanJob(activeChunkLookup(level), pos, chunk));
+    }
+
+    /**
+     * Non-loading lookup of the chunk instance currently loaded at a position, or {@code null}.
+     * {@code getChunkNow} never forces a load or generation, and only returns a FULL chunk.
+     */
+    private static Function<ChunkPos, ChunkAccess> activeChunkLookup(ServerLevel level) {
+        return chunkPos -> level.getChunkSource().getChunkNow(chunkPos.x, chunkPos.z);
+    }
+
+    /**
+     * Queues {@code job}, or replaces an already-queued job for the same chunk position.
+     *
+     * <p>A chunk can unload and load again before its queued job is serviced. The old job still
+     * holds the detached, unloaded chunk instance; deduplicating by position alone would keep that
+     * job and drop the new one, so the conversion would run against the detached instance and the
+     * active chunk would stay unmigrated until a later reload. The replacement job is built from
+     * the newly loaded instance, which reads the same durable capture the old instance saved, so
+     * the saved-snow cutoff is unchanged. The replacement takes the old job's place in the queue.
+     */
+    static void enqueue(Deque<ChunkScanJob> jobs, Set<ChunkPos> queued, ChunkScanJob job) {
+        if (queued.add(job.pos)) {
+            jobs.addLast(job);
+            return;
         }
+        List<ChunkScanJob> reordered = new ArrayList<>(jobs.size() + 1);
+        boolean replaced = false;
+        for (ChunkScanJob existing : jobs) {
+            if (!replaced && existing.pos.equals(job.pos)) {
+                if (existing.chunk == job.chunk) {
+                    return; // This exact instance is already queued.
+                }
+                reordered.add(job);
+                replaced = true;
+            } else {
+                reordered.add(existing);
+            }
+        }
+        if (!replaced) {
+            reordered.add(job); // Marked queued but missing from the deque: queue it anyway.
+        }
+        jobs.clear();
+        jobs.addAll(reordered);
     }
 
     /**
@@ -333,10 +377,10 @@ public final class VanillaSnowConversion {
      * deferred and budgeted, one frozen section per {@link #workOneUnit()} call, exactly the same
      * per-tick cost model {@link #SECTIONS_PER_TICK} always had.
      */
-    private static final class ChunkScanJob implements SectionScanBudget.ResumableJob {
-        final ServerLevel level;
+    static final class ChunkScanJob implements SectionScanBudget.ResumableJob {
+        private final Function<ChunkPos, ChunkAccess> activeChunk;
         final ChunkPos pos;
-        private final ChunkAccess chunk;
+        final ChunkAccess chunk;
         private final List<FrozenSection> frozenSections;
         private int nextIndex;
 
@@ -384,30 +428,44 @@ public final class VanillaSnowConversion {
          * chunk's "nothing to capture" decision is itself made durable and is never silently
          * re-derived from live state on a later resume.
          */
-        ChunkScanJob(ServerLevel level, ChunkPos pos, ChunkAccess chunk) {
-            this.level = level;
-            this.pos = pos;
-            this.chunk = chunk;
-            boolean captureTaken = chunk.getData(LayeredSlopesAttachments.VANILLA_SNOW_CAPTURE_TAKEN.get());
-            if (captureTaken) {
-                this.frozenSections = chunk.getData(LayeredSlopesAttachments.VANILLA_SNOW_FROZEN_CAPTURE.get());
-            } else {
-                this.frozenSections = frozenCandidateSections(chunk);
-                chunk.setData(LayeredSlopesAttachments.VANILLA_SNOW_FROZEN_CAPTURE.get(), this.frozenSections);
-                chunk.setData(LayeredSlopesAttachments.VANILLA_SNOW_CAPTURE_TAKEN.get(), true);
-            }
+        ChunkScanJob(Function<ChunkPos, ChunkAccess> activeChunk, ChunkPos pos, ChunkAccess chunk) {
+            this(activeChunk, pos, chunk, durableCapture(chunk));
         }
 
         /**
-         * level.hasChunk only ever reads this exact position's own already-loaded chunk -- never
-         * a neighbor, and never forces a load. A stale (unloaded-before-its-turn) job is simply
-         * dropped: the attachment is still "pending" (never written), so a real future load of
-         * this same chunk re-queues it from scratch -- nothing is lost, just deferred, the same
-         * durable-retry guarantee the attachment already provides.
+         * Builds a job from an already-taken capture. Package-private so no-boot tests can drive
+         * the real job without this mod's attachment registry.
+         */
+        ChunkScanJob(Function<ChunkPos, ChunkAccess> activeChunk, ChunkPos pos, ChunkAccess chunk,
+                List<FrozenSection> frozenSections) {
+            this.activeChunk = activeChunk;
+            this.pos = pos;
+            this.chunk = chunk;
+            this.frozenSections = frozenSections;
+        }
+
+        private static List<FrozenSection> durableCapture(ChunkAccess chunk) {
+            boolean captureTaken = chunk.getData(LayeredSlopesAttachments.VANILLA_SNOW_CAPTURE_TAKEN.get());
+            if (captureTaken) {
+                return chunk.getData(LayeredSlopesAttachments.VANILLA_SNOW_FROZEN_CAPTURE.get());
+            }
+            List<FrozenSection> fresh = frozenCandidateSections(chunk);
+            chunk.setData(LayeredSlopesAttachments.VANILLA_SNOW_FROZEN_CAPTURE.get(), fresh);
+            chunk.setData(LayeredSlopesAttachments.VANILLA_SNOW_CAPTURE_TAKEN.get(), true);
+            return fresh;
+        }
+
+        /**
+         * Stale unless the chunk loaded at this position right now is the very instance this job
+         * captured. The lookup never reads a neighbor and never forces a load. Comparing identity,
+         * not just "some chunk is loaded here", keeps a job from writing into or sealing a
+         * detached instance after its chunk unloaded and loaded again. A stale job is dropped
+         * with no work done: the attachment is still "pending", so the next load (or the
+         * replacement {@link #enqueue} already queued for it) resumes from the durable capture.
          */
         @Override
         public boolean isStale() {
-            return !level.hasChunk(pos.x, pos.z);
+            return activeChunk.apply(pos) != chunk;
         }
 
         /**

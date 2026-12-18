@@ -3,8 +3,13 @@ package io.github.brooswitminecraft.layeredslopes;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
 
+import io.github.brooswitminecraft.layeredslopes.slanted.VanillaRegistryBootstrap;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.MappedRegistry;
@@ -18,8 +23,10 @@ import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.SnowLayerBlock;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.level.chunk.ProtoChunk;
 import net.minecraft.world.level.chunk.UpgradeData;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
 /** Isolated by snowResumeTest. Exercises NBT and real conversion writes, not server callbacks. */
@@ -39,9 +46,9 @@ class VanillaSnowResumeTest {
         }
     }
 
-    @Test
-    void resumeWritesOnlyTheRemainingOriginalSnow() {
-        var chunk = new CountingChunk();
+    @BeforeAll
+    static void registerLayeredSnow() {
+        VanillaRegistryBootstrap.ensure();
         var registry = (MappedRegistry<Block>) BuiltInRegistries.BLOCK;
         registry.unfreeze();
         try {
@@ -50,6 +57,11 @@ class VanillaSnowResumeTest {
         } finally {
             registry.freeze();
         }
+    }
+
+    @Test
+    void resumeWritesOnlyTheRemainingOriginalSnow() {
+        var chunk = new CountingChunk();
 
         var first = new BlockPos(2, -200, 2);
         var pending = new BlockPos(2, -180, 2);
@@ -89,6 +101,74 @@ class VanillaSnowResumeTest {
         assertEquals(snow, restored.getBlockState(fresh));
         assertMapped(restored, first, 8);
         assertMapped(restored, pending, 16);
+    }
+
+    /**
+     * PR #17 review: a chunk that unloads and loads again before its queued job runs must be
+     * migrated in the newly loaded instance, never in the detached one.
+     */
+    @Test
+    void reloadBeforeServiceMigratesTheActiveChunkInstance() {
+        var snowPos = new BlockPos(3, -150, 3);
+        var snow = Blocks.SNOW.defaultBlockState().setValue(SnowLayerBlock.LAYERS, 2);
+        var detached = new CountingChunk();
+        var active = new CountingChunk();
+        for (var chunk : List.of(detached, active)) {
+            chunk.setBlockState(snowPos.below(), Blocks.STONE.defaultBlockState(), false);
+            chunk.setBlockState(snowPos, snow, false);
+        }
+        // The capture taken on the first load is what the reloaded instance reads back durably.
+        var capture = VanillaSnowConversion.frozenCandidateSections(detached);
+        assertEquals(1, capture.size());
+        var loaded = new AtomicReference<ChunkAccess>(detached);
+        var pos = detached.getPos();
+
+        var jobs = new ArrayDeque<VanillaSnowConversion.ChunkScanJob>();
+        var queued = new HashSet<ChunkPos>();
+        var firstJob = new VanillaSnowConversion.ChunkScanJob(p -> loaded.get(), pos, detached, capture);
+        VanillaSnowConversion.enqueue(jobs, queued, firstJob);
+        VanillaSnowConversion.enqueue(jobs, queued, firstJob);
+        assertEquals(1, jobs.size(), "the same instance is queued once");
+
+        // Unload and reload at the same position before the job is serviced.
+        loaded.set(active);
+        assertTrue(firstJob.isStale(), "a job holding the detached instance is stale");
+        var reloadJob = new VanillaSnowConversion.ChunkScanJob(p -> loaded.get(), pos, active, capture);
+        VanillaSnowConversion.enqueue(jobs, queued, reloadJob);
+        assertEquals(1, jobs.size());
+        assertTrue(jobs.peekFirst() == reloadJob, "the reload replaces the queued job");
+
+        detached.writes = 0;
+        active.writes = 0;
+        var removed = new ArrayList<VanillaSnowConversion.ChunkScanJob>();
+        SectionScanBudget.runTick(jobs, 64, removed::add);
+        assertTrue(jobs.isEmpty());
+        assertEquals(List.of(reloadJob), removed);
+        assertEquals(0, detached.writes, "the detached instance is never written");
+        assertEquals(snow, detached.getBlockState(snowPos));
+        assertEquals(1, active.writes);
+        assertMapped(active, snowPos, 4);
+    }
+
+    /** A job whose chunk was reloaded is dropped without writing, even with no replacement queued. */
+    @Test
+    void staleInstanceIsDroppedWithoutWrites() {
+        var snowPos = new BlockPos(5, -150, 5);
+        var snow = Blocks.SNOW.defaultBlockState().setValue(SnowLayerBlock.LAYERS, 3);
+        var detached = new CountingChunk();
+        detached.setBlockState(snowPos.below(), Blocks.STONE.defaultBlockState(), false);
+        detached.setBlockState(snowPos, snow, false);
+        var capture = VanillaSnowConversion.frozenCandidateSections(detached);
+        ChunkAccess active = new CountingChunk();
+
+        var jobs = new ArrayDeque<VanillaSnowConversion.ChunkScanJob>();
+        VanillaSnowConversion.enqueue(jobs, new HashSet<>(),
+                new VanillaSnowConversion.ChunkScanJob(p -> active, detached.getPos(), detached, capture));
+        detached.writes = 0;
+        SectionScanBudget.runTick(jobs, 64, job -> {});
+        assertTrue(jobs.isEmpty());
+        assertEquals(0, detached.writes);
+        assertEquals(snow, detached.getBlockState(snowPos));
     }
 
     private static void assertMapped(ProtoChunk chunk, BlockPos pos, int height) {
