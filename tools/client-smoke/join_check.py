@@ -18,10 +18,14 @@ Usage (from the Layered Blocks repository root, under a display such as xvfb-run
   join_check.py --scenario NAME --server-jars A.jar[,B.jar] --client-jars C.jar[,D.jar]
                 --expect-slopes true|false [--server-config true|false]
 
-`--server-config` pre-writes `enableSlantedSlopes` into the world's server config before the
-server first starts, i.e. an existing world that already has a value. Without it the world is
-fresh and NeoForge creates the file with the key's default. Either way the check also asserts the
-file still holds the expected value after the run (Layered Blocks never rewrites it).
+Where the value lives: NeoForge 21.1 keeps SERVER configs in the server's `config/` folder
+(`config/layeredslopes-server.toml`) and uses `<world>/serverconfig/layeredslopes-server.toml` as
+a per-world override when that file exists. `--server-config` pre-writes `enableSlantedSlopes`
+before the server first starts, i.e. an existing install that already has a value; with
+`--server-config-location instance` (default) into `config/`, with `world` into the per-world
+override. Without `--server-config` the install is fresh and NeoForge creates
+`config/layeredslopes-server.toml` with the key's default. Either way the check also asserts the
+file that applies still holds the expected value after the run (Layered Blocks never rewrites it).
 
 A jar argument of `old` means the oldest supported Layered Blocks client release (OLD_CLIENT
 below), downloaded and verified by sha512. The probe always compiles against that release.
@@ -166,6 +170,7 @@ def main(argv):
     parser.add_argument('--client-jars', required=True)
     parser.add_argument('--expect-slopes', required=True, type=parse_bool)
     parser.add_argument('--server-config', type=parse_bool)
+    parser.add_argument('--server-config-location', choices=('instance', 'world'), default='instance')
     args = parser.parse_args(argv)
     if not re.fullmatch(r'[a-z0-9-]+', args.scenario):
         raise SystemExit('scenario names use lowercase letters, digits and dashes')
@@ -185,11 +190,13 @@ def main(argv):
         'server-ip=127.0.0.1\nserver-port=25565\nonline-mode=false\nenforce-secure-profile=false\n'
         f'level-name={LEVEL}\nlevel-type=minecraft:flat\ngamemode=creative\nspawn-protection=0\n'
         'view-distance=4\nsimulation-distance=4\nmax-players=1\n')
-    config_file = server_dir / LEVEL / 'serverconfig' / 'layeredslopes-server.toml'
+    instance_config = server_dir / 'config' / 'layeredslopes-server.toml'
+    world_config = server_dir / LEVEL / 'serverconfig' / 'layeredslopes-server.toml'
     if args.server_config is not None:
-        # An existing world that already has a value (written by an earlier start or by hand).
-        config_file.parent.mkdir(parents=True)
-        config_file.write_text(f'enableSlantedSlopes = {str(args.server_config).lower()}\ncollisionGridSize = 3\n')
+        # An existing install that already has a value (written by an earlier start or by hand).
+        target = instance_config if args.server_config_location == 'instance' else world_config
+        target.parent.mkdir(parents=True)
+        target.write_text(f'enableSlantedSlopes = {str(args.server_config).lower()}\ncollisionGridSize = 3\n')
     (client_dir / 'options.txt').write_text(
         'onboardAccessibility:false\nrenderDistance:4\nsimulationDistance:4\nmaxFps:30\npauseOnLostFocus:false\n')
 
@@ -241,9 +248,14 @@ def main(argv):
         records_file = server_dir / 'joinprobe-server.jsonl'
         records = [json.loads(line) for line in records_file.read_text().splitlines() if line.strip()] \
             if records_file.exists() else []
+        # The file NeoForge actually used: the per-world override if present, else config/.
+        config_file = world_config if world_config.exists() else instance_config
+        if args.server_config is None and world_config.exists():
+            raise JoinCheckError(f'a fresh install should not have a per-world override at {world_config}')
         file_value = config_value(config_file.read_text()) if config_file.exists() else None
         summary = evaluate(records, samples, args.expect_slopes, file_value)
         summary['scenario'] = args.scenario
+        summary['config_file'] = str(config_file.relative_to(server_dir))
         summary['server_jars'] = [jar.name for jar in server_jars]
         summary['client_jars'] = [jar.name for jar in client_jars]
         print('JOIN_CHECK_PASS ' + json.dumps(summary), flush=True)
@@ -259,10 +271,16 @@ def main(argv):
         for log in logs:
             log.close()
         for path in (client_log, client_dir / 'logs' / 'latest.log', server_log, server_dir / 'joinprobe-server.jsonl',
-                     client_dir / 'joinprobe-client.json', config_file):
+                     client_dir / 'joinprobe-client.json', instance_config, world_config):
             if path.exists():
                 print('JOIN_CHECK_DIAGNOSTIC ' + str(path), flush=True)
                 print('\n'.join(path.read_text(errors='replace').splitlines()[-80:]), flush=True)
+        server_latest = server_dir / 'logs' / 'latest.log'
+        if server_latest.exists():
+            print('JOIN_CHECK_DIAGNOSTIC server config lines', flush=True)
+            for line in server_latest.read_text(errors='replace').splitlines():
+                if 'layeredslopes-server' in line or 'Layered Block Slopes' in line:
+                    print(line, flush=True)
 
 
 if __name__ == '__main__':

@@ -82,9 +82,11 @@ import io.github.brooswitminecraft.layeredslopes.LayeredSlopesMod;
  * switch or a network channel; it only changes this key's DEFAULT. The default is a supplier,
  * {@link LayeredBlockSlopes#slopesOnByDefault()}, which is {@code true} once any mod called
  * {@link LayeredBlockSlopes#enableSlopesByDefault} from its constructor and {@code false}
- * otherwise. NeoForge evaluates a default only when it creates this world's
- * {@code serverconfig/layeredslopes-server.toml} or fills in a missing or invalid key while
- * correcting it, and SERVER configs load when a server starts, after every mod constructor ran.
+ * otherwise. NeoForge evaluates a default only when it creates {@code layeredslopes-server.toml}
+ * (on NeoForge 21.1 the server's {@code config/} copy; a {@code <world>/serverconfig/} copy is a
+ * per-world override that NeoForge only reads and corrects) or fills in a missing or invalid key
+ * while correcting it, and SERVER configs load when a server starts, after every mod constructor
+ * ran.
  * A value already in the file is never rewritten by this mod: an explicit {@code true} stays
  * sloped and a written {@code false} stays flat, with or without the add-on. Whatever value the
  * server ends up with reaches every client, including older Layered Blocks clients that predate

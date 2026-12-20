@@ -15,7 +15,9 @@ import com.mojang.logging.LogUtils;
  * Public API for the Layered Block Slopes add-on (or any other mod) to turn slopes on by default.
  *
  * <p>Slopes have exactly one switch: the SERVER config key {@code enableSlantedSlopes} in
- * {@code <world>/serverconfig/layeredslopes-server.toml} (see {@link SlantedSlopesConfig}).
+ * {@code layeredslopes-server.toml} (see {@link SlantedSlopesConfig}). On NeoForge 21.1 that file is
+ * the server's {@code config/layeredslopes-server.toml}, or a per-world override in
+ * {@code <world>/serverconfig/} when one exists.
  * NeoForge syncs that key from the server to every connecting client, including older Layered
  * Blocks clients, so render and collision agree on both sides. This API does not add a second
  * switch. It only changes the value NeoForge writes for that key when it creates the file:

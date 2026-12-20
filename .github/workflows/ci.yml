@@ -115,7 +115,8 @@ jobs:
   # real dedicated server and a real client (Xvfb) that joins over the network, disconnects and
   # reconnects, and checks that the client's rendered geometry and collision shape at a sloped test
   # cell agree with the server's collision shape both times. Current and older (v0.7.0) Layered
-  # Blocks clients; fresh worlds and an existing world that already says true. The add-on
+  # Blocks clients; fresh installs and an existing install that already says true (in config/ and
+  # in a per-world serverconfig/ override). The add-on
   # scenarios (fresh world with the add-on, add-on client on a base server) run in
   # brooswit-minecraft/layered-block-slopes' CI with this same script.
   slopes-join-check:
@@ -139,6 +140,7 @@ jobs:
             client: old
             expect: "true"
             server_config: "true"
+            server_config_location: world
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v5
@@ -160,6 +162,9 @@ jobs:
           args=(--scenario "${{ matrix.scenario }}" --server-jars build/libs/layeredslopes-0.0.0.jar
                 --client-jars "${{ matrix.client }}" --expect-slopes "${{ matrix.expect }}")
           if [ -n "${{ matrix.server_config }}" ]; then args+=(--server-config "${{ matrix.server_config }}"); fi
+          if [ -n "${{ matrix.server_config_location }}" ]; then
+            args+=(--server-config-location "${{ matrix.server_config_location }}")
+          fi
           xvfb-run -a -s '-screen 0 1280x720x24' python3 tools/client-smoke/join_check.py "${args[@]}"
       - name: Preserve join check evidence
         if: always()
@@ -173,6 +178,7 @@ jobs:
             join-check-${{ matrix.scenario }}/server/joinprobe-server.jsonl
             join-check-${{ matrix.scenario }}/client/joinprobe-client*
             join-check-${{ matrix.scenario }}/server/joincheck/serverconfig/
+            join-check-${{ matrix.scenario }}/server/config/layeredslopes-server.toml
             join-check-${{ matrix.scenario }}/client/crash-reports/
             join-check-${{ matrix.scenario }}/server/crash-reports/
           if-no-files-found: warn
