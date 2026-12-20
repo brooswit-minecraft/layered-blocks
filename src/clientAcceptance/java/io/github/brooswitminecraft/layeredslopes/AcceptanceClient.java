@@ -13,7 +13,7 @@ import net.neoforged.neoforge.client.event.ClientTickEvent;
 /**
  * Only compiled with -PclientAcceptance, never part of a normal release. Separate test JVM from
  * {@link AcceptanceServer}; proves two things a server-only GameTest cannot: the real client
- * actually classloads with Layered Slopes (reaching "joined the game" at all is that proof), and
+ * actually classloads with Layered Blocks (reaching "joined the game" at all is that proof), and
  * {@link ClientEvents}' grass-tint color handler actually fires at render time against a real
  * block/level/pos rather than falling back to the no-level default branch.
  */

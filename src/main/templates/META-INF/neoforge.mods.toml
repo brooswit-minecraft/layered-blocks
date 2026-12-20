@@ -8,7 +8,7 @@ modId="${mod_id}" #mandatory
 version="${mod_version}" #mandatory
 displayName="${mod_name}" #mandatory
 authors="brooswit"
-description='''Layered floor/ceiling blocks extracted from Dynamic Terrain for NeoForge 1.21.1.'''
+description='''Layered Blocks (formerly Layered Slopes): layered floor/ceiling blocks extracted from Dynamic Terrain for NeoForge 1.21.1.'''
 
 [[dependencies.${mod_id}]]
     modId="neoforge"

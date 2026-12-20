@@ -1,9 +1,10 @@
 # slanted-layered-slopes-prototype
 
-Opt-in companion mod to [Layered Slopes](../README.md) (MINECRAFT-621),
+Opt-in Layered Block Slopes (formerly Slanted Layered Slopes) companion mod to
+[Layered Blocks](../README.md) (formerly Layered Slopes; MINECRAFT-621),
 built as its own separate Gradle subproject/jar with its own mod id
 `layeredslopesslanted` — **not** bundled into the `layeredslopes` jar or its
-release pipeline. See the root README's "Slanted Layered Slopes prototype"
+release pipeline. See the root README's "Layered Block Slopes prototype"
 section for why: Wroosbit's CHANGES_REQUESTED review on PR #5 found an
 earlier head of this PR shipping the prototype directly inside the existing
 `layeredslopes` mod, contrary to the ticket's explicit separable-companion
@@ -116,7 +117,7 @@ slice.
 
 ## Releasing
 
-This companion is never released by `layered-slopes`' own
+This companion is never released by Layered Blocks' own
 `.github/workflows/release.yml` or gated by its `changelog.d/` convention —
 it has no changelog fragment and ships nothing via that pipeline. It is a
 standalone prototype subproject; if/when it's ready for its own real
