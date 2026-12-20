@@ -1,5 +1,8 @@
 package io.github.brooswitminecraft.layeredjoinprobe;
 
+import java.lang.reflect.Field;
+import java.lang.reflect.Modifier;
+import java.lang.reflect.RecordComponent;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -11,7 +14,11 @@ import org.slf4j.Logger;
 import com.mojang.logging.LogUtils;
 
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.components.AbstractWidget;
+import net.minecraft.client.gui.components.events.GuiEventListener;
 import net.minecraft.client.gui.screens.ConnectScreen;
+import net.minecraft.client.gui.screens.DisconnectedScreen;
+import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.TitleScreen;
 import net.minecraft.client.multiplayer.ServerData;
 import net.minecraft.client.multiplayer.resolver.ServerAddress;
@@ -40,6 +47,10 @@ import io.github.brooswitminecraft.layeredslopes.slanted.SlantedSlopesConfig;
  * movement against) and the top of the cell's rendered geometry (the quads the chunk renderer
  * draws, from the block's real baked model and model data). Then it disconnects, reconnects to
  * the same server and records the same again, writes {@code joinprobe-client.json} and quits.
+ *
+ * <p>If the server disconnects it instead (the disconnect screen appears without this probe
+ * having asked for it), it records that it was refused, with every text on that screen, and
+ * quits; join_check.py decides whether a refusal was expected.
  */
 @EventBusSubscriber(modid = LayeredJoinProbe.MODID, value = Dist.CLIENT)
 public final class ProbeClient {
@@ -71,6 +82,14 @@ public final class ProbeClient {
             if (mc.player == null || mc.level == null) {
                 ticksInWorld = 0;
                 readyTicks = 0;
+                if (mc.screen instanceof DisconnectedScreen screen && (!reconnecting || ticksOut > RECONNECT_AFTER_TICKS)) {
+                    finished = true;
+                    List<String> texts = screenTexts(screen);
+                    LOGGER.info("LAYERED_JOIN_PROBE_CLIENT refused at join {}: {}", samples.size() + 1, texts);
+                    writeReport(true, samples.size() + 1, texts);
+                    mc.stop();
+                    return;
+                }
                 if (reconnecting) {
                     ticksOut++;
                     if (ticksOut == RECONNECT_AFTER_TICKS) {
@@ -105,7 +124,7 @@ public final class ProbeClient {
                 return;
             }
             finished = true;
-            Files.writeString(Path.of("joinprobe-client.json"), "{\"samples\":[" + String.join(",", samples) + "]}");
+            writeReport(false, samples.size(), List.of());
             LOGGER.info("LAYERED_JOIN_PROBE_CLIENT_DONE");
             mc.stop();
         } catch (Throwable failure) {
@@ -118,6 +137,54 @@ public final class ProbeClient {
             }
             mc.stop();
         }
+    }
+
+    private static void writeReport(boolean refused, int join, List<String> texts) throws java.io.IOException {
+        List<String> quoted = new ArrayList<>();
+        for (String text : texts) {
+            quoted.add(LayeredJoinProbe.quote(text));
+        }
+        Files.writeString(Path.of("joinprobe-client.json"), "{\"refused\":" + refused + ",\"join\":" + join
+                + ",\"texts\":[" + String.join(",", quoted) + "],\"samples\":[" + String.join(",", samples) + "]}");
+    }
+
+    /**
+     * Every text the disconnect screen shows: its title, its widgets' messages (the reason is a
+     * text widget) and, in case a widget hides it, any {@link Component} the screen holds directly
+     * or inside a record such as the disconnection details. Read by field type, so no field names.
+     */
+    private static List<String> screenTexts(Screen screen) {
+        List<String> texts = new ArrayList<>();
+        texts.add(screen.getTitle().getString());
+        for (GuiEventListener child : screen.children()) {
+            if (child instanceof AbstractWidget widget) {
+                texts.add(widget.getMessage().getString());
+            }
+        }
+        for (Class<?> type = screen.getClass(); type != null && type != Screen.class; type = type.getSuperclass()) {
+            for (Field field : type.getDeclaredFields()) {
+                if (Modifier.isStatic(field.getModifiers())) {
+                    continue;
+                }
+                try {
+                    field.setAccessible(true);
+                    Object value = field.get(screen);
+                    if (value instanceof Component component) {
+                        texts.add(component.getString());
+                    } else if (value != null && value.getClass().isRecord()) {
+                        for (RecordComponent part : value.getClass().getRecordComponents()) {
+                            Object partValue = part.getAccessor().invoke(value);
+                            if (partValue instanceof Component component) {
+                                texts.add(component.getString());
+                            }
+                        }
+                    }
+                } catch (ReflectiveOperationException | RuntimeException ignored) {
+                    // best-effort: the widgets above usually carry the reason already
+                }
+            }
+        }
+        return texts;
     }
 
     private static String sample(Minecraft mc, BlockState state, int join) {

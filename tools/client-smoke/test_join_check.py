@@ -4,16 +4,16 @@ Run: python3 -m unittest discover -s tools/client-smoke -p 'test_join_check.py'
 """
 import unittest
 
-from join_check import JoinCheckError, config_value, evaluate
+from join_check import REFUSAL_LOG_MARKER, REFUSAL_MESSAGE, JoinCheckError, config_value, evaluate, evaluate_refusal
 
 SLOPED = '0.00000,0.00000,0.00000,1.00000,0.58333,1.00000'
 FLAT = '0.00000,0.00000,0.00000,1.00000,0.25000,1.00000'
 BLOCK = '"Block{dynamicterrain:layered_dirt}[anchor=floor,layers=4]"'
 
 
-def server(login, on, collision, top):
-    return {'login': login, 'block': BLOCK, 'enabled': on, 'configured': on, 'collision': collision,
-            'collisionTop': top}
+def server(login, on, collision, top, configured=None):
+    return {'login': login, 'block': BLOCK, 'enabled': on, 'configured': on if configured is None else configured,
+            'collision': collision, 'collisionTop': top}
 
 
 def client(join, configured, enabled, collision, collision_top, render_top, quads=6):
@@ -71,6 +71,51 @@ class EvaluateTest(unittest.TestCase):
                      [client(1, False, False, FLAT, 0.25, -1.0, quads=0),
                       client(2, False, False, FLAT, 0.25, 0.25)],
                      False, False)
+
+
+class AddonActivationTest(unittest.TestCase):
+    """The add-on turns slopes on while the file (and the synced key) keep saying false."""
+
+    def test_sloped_with_the_key_still_false_passes_when_expected(self):
+        summary = evaluate([server(1, True, SLOPED, 0.58333, False), server(2, True, SLOPED, 0.58333, False)],
+                           [client(1, False, True, SLOPED, 0.58333, 1.0), client(2, False, True, SLOPED, 0.58333, 1.0)],
+                           True, False, expect_config=False)
+        self.assertFalse(summary['config'])
+
+    def test_an_add_on_that_rewrites_the_file_fails(self):
+        with self.assertRaisesRegex(JoinCheckError, 'server config file'):
+            evaluate([server(1, True, SLOPED, 0.58333, False), server(2, True, SLOPED, 0.58333, False)],
+                     [client(1, False, True, SLOPED, 0.58333, 1.0), client(2, False, True, SLOPED, 0.58333, 1.0)],
+                     True, True, expect_config=False)
+
+    def test_a_client_that_missed_the_activation_fails(self):
+        with self.assertRaisesRegex(JoinCheckError, 'client join 1: effective state'):
+            evaluate([server(1, True, SLOPED, 0.58333, False), server(2, True, SLOPED, 0.58333, False)],
+                     [client(1, False, False, FLAT, 0.25, 0.25), client(2, False, True, SLOPED, 0.58333, 1.0)],
+                     True, False, expect_config=False)
+
+
+class RefusalTest(unittest.TestCase):
+    LOG = '[Server thread/WARN] [SlopesActivationEvents]: ' + REFUSAL_LOG_MARKER + ' Player123: ...\n'
+
+    def test_refused_at_first_login_with_the_update_message_passes(self):
+        report = {'refused': True, 'join': 1, 'samples': [], 'texts': ['Disconnected', REFUSAL_MESSAGE, 'Back']}
+        self.assertTrue(evaluate_refusal(report, self.LOG, False, False)['refused'])
+
+    def test_a_client_that_was_let_in_fails(self):
+        report = {'refused': False, 'samples': [{'join': 1}], 'texts': []}
+        with self.assertRaisesRegex(JoinCheckError, 'not disconnected'):
+            evaluate_refusal(report, '', False, False)
+
+    def test_a_refusal_without_the_message_fails(self):
+        report = {'refused': True, 'join': 1, 'samples': [], 'texts': ['Connection lost', 'Timed out']}
+        with self.assertRaisesRegex(JoinCheckError, 'update message'):
+            evaluate_refusal(report, self.LOG, False, False)
+
+    def test_a_refusal_after_reaching_the_world_fails(self):
+        report = {'refused': True, 'join': 2, 'samples': [{'join': 1}], 'texts': [REFUSAL_MESSAGE]}
+        with self.assertRaisesRegex(JoinCheckError, 'reached the world'):
+            evaluate_refusal(report, self.LOG, False, False)
 
 
 class ConfigValueTest(unittest.TestCase):

@@ -109,16 +109,18 @@ jobs:
             run-acceptance-server/logs/latest.log
           if-no-files-found: warn
 
-  # Layered Block Slopes: slopes have one switch, the SERVER config key enableSlantedSlopes, which
-  # NeoForge syncs to every client (the earlier COMMON registration let a dedicated server collide
-  # against slopes while clients rendered flat; see SlantedSlopesConfig and PR #7). This boots a
+  # Layered Block Slopes: slopes are on when the SERVER config key enableSlantedSlopes is true
+  # (NeoForge syncs it to every client; the earlier COMMON registration let a dedicated server collide
+  # against slopes while clients rendered flat, see SlantedSlopesConfig and PR #7) or the add-on is
+  # installed on the server. This boots a
   # real dedicated server and a real client (Xvfb) that joins over the network, disconnects and
   # reconnects, and checks that the client's rendered geometry and collision shape at a sloped test
   # cell agree with the server's collision shape both times. Current and older (v0.7.0) Layered
   # Blocks clients; fresh installs and an existing install that already says true (in config/ and
   # in a per-world serverconfig/ override). The add-on
-  # scenarios (fresh world with the add-on, add-on client on a base server) run in
-  # brooswit-minecraft/layered-block-slopes' CI with this same script.
+  # scenarios (fresh and existing default-false worlds with the add-on, older clients refused,
+  # uninstall, add-on client on a base server) run in brooswit-minecraft/layered-block-slopes' CI
+  # with this same script.
   slopes-join-check:
     runs-on: ubuntu-latest
     timeout-minutes: 25

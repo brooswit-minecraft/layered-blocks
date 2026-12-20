@@ -1,13 +1,18 @@
 bump: minor
 
 ### Added
-- `LayeredBlockSlopes.enableSlopesByDefault(modId)` API, so the optional Layered Block Slopes
-  add-on can turn slopes on for a new install with no setup step. It only changes the default
-  that NeoForge writes for `enableSlantedSlopes` when it creates `layeredslopes-server.toml`
-  (`true` with the add-on, `false` without). No new blocks, IDs, config keys, network channels or world data.
+- Layered Block Slopes activation API (`LayeredBlockSlopes.registerActivation`), so the optional
+  Layered Block Slopes add-on turns on the existing slanted reshaping by being installed on the
+  server, in new and existing worlds. No new blocks, IDs, config keys or world data, and no config
+  file is written; geometry, collision and rendering stay in this mod.
+- The server tells each connecting client whether it is activated (optional
+  `layeredslopes:slopes_activation` channel), so the add-on is only needed where the server runs.
+  Client chunk meshes rebuild if the effective state changes while in a world.
 
 ### Changed
-- `enableSlantedSlopes` stays the one synchronized SERVER switch for slopes, so every client,
-  including older Layered Blocks clients, follows the server. An existing install keeps the value
-  already in its file: adding the add-on where the file says `false` needs
-  `enableSlantedSlopes = true`, and removing the add-on later keeps a `true` install sloped.
+- Slopes are on when `enableSlantedSlopes` is `true` (unchanged, still default `false`) OR the
+  add-on is installed on the server. Updating Layered Blocks alone changes no existing world, and
+  removing the add-on returns a world to whatever `enableSlantedSlopes` says.
+- A Layered Blocks client older than this release can't hear the activation. Where the add-on
+  alone turns slopes on, the server disconnects such a client with a message asking it to update;
+  elsewhere older clients still join.
