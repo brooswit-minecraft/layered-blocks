@@ -6,9 +6,9 @@ mod has never seen before is correctly excluded. Not automated -- the ticket res
 specific check for a real client/server round trip, separate from the no-boot unit tests and the
 existing Minecraft-boot GameTest suite (both already run in CI).
 
-No dependency on Smooth Slopes, Slanted, or FreeTerraForged -- run with only this mod (and any
+No dependency on Layered Block Generation (formerly Smooth Slopes), Layered Block Slopes (formerly Slanted), or FreeTerraForged -- run with only this mod (and any
 mods it already requires) enabled, so the check reflects the base-mod behavior the ticket asks
-for. Optional Slanted compatibility is explicitly checked separately, not part of this fixture.
+for. Optional Layered Block Slopes compatibility is explicitly checked separately, not part of this fixture.
 
 **Read this before starting (John, comment 58572 / self-review 58574-58575):** an earlier
 version of this fixture had Tayne build the whole test world, including the "positive"

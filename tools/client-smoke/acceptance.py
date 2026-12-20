@@ -2,7 +2,7 @@
 """Disposable CI only. Child process groups are the only processes terminated.
 
 MINECRAFT-499 / Wroosbit gap 1: boots a real disposable server and a real disposable client
-(headless, via Xvfb) with Layered Slopes installed, has the client join over LAN, and waits for
+(headless, via Xvfb) with Layered Blocks installed, has the client join over LAN, and waits for
 AcceptanceClient (compiled only with -PclientAcceptance) to report whether the mod actually
 classloads on the client and whether its grass-tint color handler fires a real biome color at
 render time. Pattern adapted from Dynamic Vehicles' own tools/client-smoke/acceptance.py.
