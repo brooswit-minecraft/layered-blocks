@@ -275,18 +275,23 @@ def main(argv):
                 if stale.exists():
                     stale.unlink()
             server = start('runServer', server_log, server_dir, server_jars)
+            # The probe builds its test cell on ServerStartedEvent, just after the server logs
+            # "Done (", so wait for its own marker rather than racing the "Done" line.
             deadline = time.monotonic() + 420
+            done_at = None
             while time.monotonic() < deadline:
                 text = server_log.read_text(errors='replace')
-                if 'Done (' in text:
+                if 'LAYERED_JOIN_PROBE_SERVER_READY' in text:
                     break
                 if server.poll() is not None:
                     raise JoinCheckError(f'phase {phase}: server exited before readiness')
-                time.sleep(2)
+                if 'Done (' in text:
+                    done_at = done_at or time.monotonic()
+                    if time.monotonic() - done_at > 60:
+                        raise JoinCheckError(f'phase {phase}: server never built the probe test cell')
+                time.sleep(1)
             else:
                 raise JoinCheckError(f'phase {phase}: server startup timeout')
-            if 'LAYERED_JOIN_PROBE_SERVER_READY' not in server_log.read_text(errors='replace'):
-                raise JoinCheckError(f'phase {phase}: server never built the probe test cell')
 
             client = start('runClient', client_log, client_dir, client_jars, '-PprobeConnect=127.0.0.1:25565')
             failure_file = client_dir / 'joinprobe-client-failure.txt'
