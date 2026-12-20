@@ -15,15 +15,17 @@ shapes/collision, drops, client rendering and grass/snow/pathfinding
 behavior. Grading tools, manual smoothing/terrain editing, world
 generation, erosion/cave-ins and driving-surface physics are **not** part
 of this mod — they stay in Dynamic Terrain, which depends on this mod's
-block API instead of owning its own copy. A planned Layered Block
-Generation mod (formerly Smooth Slopes; MINECRAFT-500) will extract
-world-generation smoothing the same way, depending on this mod in turn.
+block API instead of owning its own copy. World-generation smoothing lives
+in the companion mod
+[Layered Block Generation](https://github.com/brooswit-minecraft/layered-block-generation)
+(formerly Smooth Slopes; MINECRAFT-500), which depends on this mod in turn.
 
 ## Install / upgrade pairing
 
 Runs fully standalone: nothing here requires Dynamic Terrain or any
-vehicle mod — it is the base layer other mods (Dynamic Terrain, the
-planned Layered Block Generation) depend on, never the other way around.
+vehicle mod — it is the base layer other mods (Dynamic Terrain,
+[Layered Block Generation](https://github.com/brooswit-minecraft/layered-block-generation))
+depend on, never the other way around.
 
 **Compatibility contract — why existing worlds keep working:** every
 layered block and item here is registered under the **pre-split
