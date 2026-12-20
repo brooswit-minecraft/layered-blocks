@@ -31,7 +31,7 @@ import io.github.brooswitminecraft.layeredslopes.slanted.SlantedSlopesConfig;
  * full block. This class has no support/gravity reaction of its own --
  * every registered material actually uses the {@link GravityLayeredBlock}
  * subclass for that (MINECRAFT-617), so this base class stays the one a
- * consumer like Dynamic Terrain or Layered Block Generation depends on without
+ * consumer like Dynamic Terrain or Smooth Slopes depends on without
  * pulling in that reactive behavior as part of the type itself.
  *
  * <p>MINECRAFT-625: when {@link SlantedSlopesConfig#isEnabled()}, every block of this type (and
