@@ -10,9 +10,9 @@ plugins {
 
 rootProject.name = "layered-slopes"
 
-// MINECRAFT-621 (Wroosbit's separable-companion-mod review finding on PR #5): the Layered
-// Block Slopes prototype (formerly Slanted Layered Slopes) is its own mod/jar, not folded into
-// the root `layeredslopes` module this repo ships. It depends on the root module (see its own
+// MINECRAFT-621 (Wroosbit's separable-companion-mod review finding on PR #5): the historical
+// Slanted Layered Slopes prototype (never released; not the Layered Block Slopes add-on) is its
+// own mod/jar, not folded into the root `layeredslopes` module this repo ships. It depends on the root module (see its own
 // build.gradle) but is never built, tested, or released as part of it -- including by
 // ci.yml/release.yml, which only ever address the root project by its own task/path.
 include "slanted-layered-slopes-prototype"

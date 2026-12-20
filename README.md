@@ -47,6 +47,17 @@ unchanged from Dynamic Terrain's pre-split copy (verified against blob
 `053f2699b6953378bf7e647ce424649eccf52e9c`, the pre-split
 `LayeredBlock.java`).
 
+### Optional add-on: Layered Block Slopes (in development)
+
+Layered Block Slopes is an optional add-on, developed in
+[brooswit-minecraft/layered-block-slopes](https://github.com/brooswit-minecraft/layered-block-slopes).
+**It is in development and has no release yet**, so there is nothing to
+install today. When installed alongside this mod, it turns on this mod's
+single synchronized SERVER setting, `enableSlantedSlopes`, for new worlds.
+Existing worlds keep their `enableSlantedSlopes` value. It is not the
+historical `slanted-layered-slopes-prototype/` described under
+"Historical prototype notes" below.
+
 ## Test coverage — what's covered, what isn't
 
 Headless (no game bootstrap): `LayerMathTest` covers the layer arithmetic
@@ -86,12 +97,34 @@ passed, so a crashed or silently-empty run cannot read as success):
   actual compatibility contract, not just the registration code reading
   that way.
 
-## Layered Block Slopes prototype (MINECRAFT-621) — separate companion mod
+## Building
 
-The Layered Block Slopes prototype (formerly Slanted Layered Slopes) is
-**not** part of this mod/jar. It is its own Gradle subproject,
-`slanted-layered-slopes-prototype/`, that builds its own separate mod jar (`layeredslopesslanted-*.jar`, mod id
-`layeredslopesslanted`) and is never built, tested, or released as part of
+Requires a JDK 21 with `javac` on `JAVA_HOME`.
+
+```sh
+./gradlew build
+```
+
+## Releasing
+
+Every PR that touches `src/` must add exactly one fragment under
+`changelog.d/` (see `changelog.d/README.md`). Pushing to `main` with new
+fragments tags a GitHub release automatically; nothing is committed back by
+hand.
+
+## Historical prototype notes: Slanted Layered Slopes Gradle prototype (MINECRAFT-621)
+
+**Historical only.** `slanted-layered-slopes-prototype/` is an earlier
+Gradle prototype (originally called Slanted Layered Slopes). It registers
+its own separate block, `layeredslopesslanted:slanted_layered_dirt`, under
+its own mod id, was **never independently released**, and is **not** the
+Layered Block Slopes add-on described under "Install / upgrade pairing"
+above. It is kept in this repo for reference; nothing here installs or
+ships it.
+
+The prototype is **not** part of this mod/jar. It is its own Gradle
+subproject that builds its own separate mod jar (`layeredslopesslanted-*.jar`,
+mod id `layeredslopesslanted`) and is never built, tested, or released as part of
 `layeredslopes` — Wroosbit's CHANGES_REQUESTED review on PR #5 found an
 earlier head of this PR bundling the prototype straight into this module and
 its release, contrary to MINECRAFT-621's explicit "opt-in and separable as a
@@ -127,18 +160,3 @@ comparison, Tayne's Zippy playtest, and true per-vertex slope-shaded
 lighting rather than the current flat per-face normals) — all now live in
 `slanted-layered-slopes-prototype/README.md` alongside its own source, not
 here.
-
-## Building
-
-Requires a JDK 21 with `javac` on `JAVA_HOME`.
-
-```sh
-./gradlew build
-```
-
-## Releasing
-
-Every PR that touches `src/` must add exactly one fragment under
-`changelog.d/` (see `changelog.d/README.md`). Pushing to `main` with new
-fragments tags a GitHub release automatically; nothing is committed back by
-hand.

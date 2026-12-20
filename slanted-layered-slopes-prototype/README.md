@@ -1,14 +1,22 @@
 # slanted-layered-slopes-prototype
 
-Opt-in Layered Block Slopes (formerly Slanted Layered Slopes) companion mod to
-[Layered Blocks](../README.md) (formerly Layered Slopes; MINECRAFT-621),
-built as its own separate Gradle subproject/jar with its own mod id
-`layeredslopesslanted` — **not** bundled into the `layeredslopes` jar or its
-release pipeline. See the root README's "Layered Block Slopes prototype"
-section for why: Wroosbit's CHANGES_REQUESTED review on PR #5 found an
-earlier head of this PR shipping the prototype directly inside the existing
-`layeredslopes` mod, contrary to the ticket's explicit separable-companion
-requirement.
+**Historical prototype — not Layered Block Slopes.** This is an earlier
+Gradle prototype (originally called Slanted Layered Slopes; MINECRAFT-621)
+for [Layered Blocks](../README.md) (formerly Layered Slopes). It registers
+its own separate block, `layeredslopesslanted:slanted_layered_dirt`, under
+its own mod id `layeredslopesslanted`, was **never independently
+released**, and is **not** the Layered Block Slopes add-on, which is
+developed separately in
+[brooswit-minecraft/layered-block-slopes](https://github.com/brooswit-minecraft/layered-block-slopes)
+(in development; see the root README's "Install / upgrade pairing"
+section). It is kept for reference only.
+
+It is built as its own separate Gradle subproject/jar — **not** bundled
+into the `layeredslopes` jar or its release pipeline. See the root README's
+"Historical prototype notes" section for why: Wroosbit's CHANGES_REQUESTED
+review on PR #5 found an earlier head of this PR shipping the prototype
+directly inside the existing `layeredslopes` mod, contrary to the ticket's
+explicit separable-companion requirement.
 
 ## What this is
 
@@ -117,8 +125,9 @@ slice.
 
 ## Releasing
 
-This companion is never released by Layered Blocks' own
+This prototype is never released by Layered Blocks' own
 `.github/workflows/release.yml` or gated by its `changelog.d/` convention —
-it has no changelog fragment and ships nothing via that pipeline. It is a
-standalone prototype subproject; if/when it's ready for its own real
-release process, that is separate follow-up work.
+it has no changelog fragment and ships nothing via that pipeline. It was
+never independently released and is kept as historical reference only;
+the Layered Block Slopes add-on (in development) lives in its own
+repository.
