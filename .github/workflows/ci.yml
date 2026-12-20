@@ -38,7 +38,11 @@ jobs:
       # standalone-load/runtime acceptance evidence for placement/stacking/drops/collision and the
       # legacy dynamicterrain registry-name compatibility contract). check_gametest_count.py fails
       # closed unless every named test below actually ran and passed.
+      # Fresh GameTest world, no add-on: enableSlantedSlopes is created false, so LayeredBlockSlopesGameTests
+      # must see flat collision (the add-on repo's CI runs the sloped case).
       - name: Run GameTests
+        env:
+          LAYEREDSLOPES_GAMETEST_EXPECT_SLOPES: "false"
         run: |
           set -o pipefail
           ./gradlew runGameTestServer --no-daemon 2>&1 | tee gametest.log
@@ -103,4 +107,72 @@ jobs:
             run-acceptance-client/logs/latest.log
             run-acceptance-client/crash-reports/
             run-acceptance-server/logs/latest.log
+          if-no-files-found: warn
+
+  # Layered Block Slopes: slopes have one switch, the SERVER config key enableSlantedSlopes, which
+  # NeoForge syncs to every client (the earlier COMMON registration let a dedicated server collide
+  # against slopes while clients rendered flat; see SlantedSlopesConfig and PR #7). This boots a
+  # real dedicated server and a real client (Xvfb) that joins over the network, disconnects and
+  # reconnects, and checks that the client's rendered geometry and collision shape at a sloped test
+  # cell agree with the server's collision shape both times. Current and older (v0.7.0) Layered
+  # Blocks clients; fresh worlds and an existing world that already says true. The add-on
+  # scenarios (fresh world with the add-on, add-on client on a base server) run in
+  # brooswit-minecraft/layered-block-slopes' CI with this same script.
+  slopes-join-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - scenario: base-fresh-new-client
+            client: build/libs/layeredslopes-0.0.0.jar
+            expect: "false"
+          - scenario: base-fresh-old-client
+            client: old
+            expect: "false"
+          - scenario: legacy-true-new-client
+            client: build/libs/layeredslopes-0.0.0.jar
+            expect: "true"
+            server_config: "true"
+          - scenario: legacy-true-old-client
+            client: old
+            expect: "true"
+            server_config: "true"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+      - name: Install virtual display and software GL
+        run: sudo apt-get update && sudo apt-get install -y xvfb xauth libgl1-mesa-dri libopenal1
+      - name: Unit-test the join check's comparison
+        run: python3 -m unittest discover -s tools/client-smoke -p 'test_join_check.py'
+      - name: Build this branch's Layered Blocks jar
+        run: ./gradlew :jar --no-daemon
+      - name: Dedicated server join and reconnect (${{ matrix.scenario }})
+        env:
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          ALSOFT_DRIVERS: 'null'
+        run: |
+          args=(--scenario "${{ matrix.scenario }}" --server-jars build/libs/layeredslopes-0.0.0.jar
+                --client-jars "${{ matrix.client }}" --expect-slopes "${{ matrix.expect }}")
+          if [ -n "${{ matrix.server_config }}" ]; then args+=(--server-config "${{ matrix.server_config }}"); fi
+          xvfb-run -a -s '-screen 0 1280x720x24' python3 tools/client-smoke/join_check.py "${args[@]}"
+      - name: Preserve join check evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: join-check-${{ matrix.scenario }}
+          path: |
+            join-check-${{ matrix.scenario }}/*.log
+            join-check-${{ matrix.scenario }}/server/logs/latest.log
+            join-check-${{ matrix.scenario }}/client/logs/latest.log
+            join-check-${{ matrix.scenario }}/server/joinprobe-server.jsonl
+            join-check-${{ matrix.scenario }}/client/joinprobe-client*
+            join-check-${{ matrix.scenario }}/server/joincheck/serverconfig/
+            join-check-${{ matrix.scenario }}/client/crash-reports/
+            join-check-${{ matrix.scenario }}/server/crash-reports/
           if-no-files-found: warn

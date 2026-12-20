@@ -25,8 +25,9 @@ class RuntimeEvidenceError(ValueError):
     """The GameTest log cannot prove a complete, non-trivial run."""
 
 
-EXPECTED_REQUIRED_TEST_COUNT = 10  # Layered Block Slopes hook: +1 for
-# LayeredBlockSlopesGameTests (base alone stays flat; the add-on's CI covers the activated case).
+EXPECTED_REQUIRED_TEST_COUNT = 10  # Layered Block Slopes: +1 for
+# LayeredBlockSlopesGameTests (base alone creates enableSlantedSlopes=false and stays flat; the
+# add-on repo's CI covers the true/sloped case).
 # Previously 9: MINECRAFT-635 (John, comment 58667; self-review 58669): a
 # GameTest for the mid-scan/same-section race (comment 58660, then 58663/58665) was added, then
 # removed, in this same round -- John: "do not add another boot test". Removing it is also now

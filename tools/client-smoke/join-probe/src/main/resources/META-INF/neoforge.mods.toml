@@ -1,0 +1,26 @@
+# CI-only probe for tools/client-smoke/join_check.py. Never shipped.
+modLoader="javafml"
+loaderVersion="[1,)"
+license="MIT"
+
+[[mods]]
+modId="layeredjoinprobe"
+version="0.0.0"
+displayName="Layered Blocks join probe (CI only)"
+authors="brooswit"
+description='''Reports what a dedicated server and a joining client each see at a sloped Layered Blocks test cell.'''
+
+[[dependencies.layeredjoinprobe]]
+    modId="neoforge"
+    type="required"
+    versionRange="[21.1,)"
+    ordering="NONE"
+    side="BOTH"
+
+[[dependencies.layeredjoinprobe]]
+    # Any version: this branch's local build reports 0.0.0, older releases their own.
+    modId="layeredslopes"
+    type="required"
+    versionRange="[0,)"
+    ordering="AFTER"
+    side="BOTH"

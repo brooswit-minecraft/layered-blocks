@@ -1,80 +1,89 @@
 package io.github.brooswitminecraft.layeredslopes.slanted;
 
+import java.util.Collections;
+import java.util.NavigableSet;
 import java.util.Set;
+import java.util.TreeSet;
+import java.util.concurrent.ConcurrentSkipListSet;
+import java.util.regex.Pattern;
 
 import org.slf4j.Logger;
 
 import com.mojang.logging.LogUtils;
 
 /**
- * Public API for turning on Layered Block Slopes (the slanted reshaping already implemented in
- * this package) from another mod -- in practice the optional "Layered Block Slopes" add-on, whose
- * whole job is one call to {@link #registerActivation} from its mod constructor.
+ * Public API for the Layered Block Slopes add-on (or any other mod) to turn slopes on by default.
  *
- * <p>Everything else stays here in Layered Blocks: geometry, collision, rendering, block IDs and
- * world data. Activating adds no blocks, writes no config and changes no save data; it only
- * switches {@code LayeredBlock}'s existing shape/render paths from flat to slanted.
+ * <p>Slopes have exactly one switch: the SERVER config key {@code enableSlantedSlopes} in
+ * {@code <world>/serverconfig/layeredslopes-server.toml} (see {@link SlantedSlopesConfig}).
+ * NeoForge syncs that key from the server to every connecting client, including older Layered
+ * Blocks clients, so render and collision agree on both sides. This API does not add a second
+ * switch. It only changes the value NeoForge writes for that key when it creates the file:
  *
- * <p>Effective state is {@code enableSlantedSlopes (legacy SERVER config key, unchanged) OR an
- * activation registered on the logical server this game is attached to}:
+ * <ul>
+ *   <li>No mod called {@link #enableSlopesByDefault}: a new file gets {@code false} (flat).</li>
+ *   <li>At least one mod called it (the add-on does, from its constructor): a new file gets
+ *       {@code true} (sloped), with no setup step.</li>
+ *   <li>A file that already has a value keeps it. Layered Blocks never rewrites it, so an existing
+ *       world keeps whatever it says (explicit {@code true} stays sloped, a written {@code false}
+ *       stays flat) whether the add-on is added or removed later.</li>
+ * </ul>
  *
- * <pre>
- *   legacy enableSlantedSlopes | activation on server | slopes
- *   ---------------------------+----------------------+-------
- *   false (default)            | none                 | off
- *   false (default)            | registered           | on
- *   true                       | none                 | on
- *   true                       | registered           | on
- * </pre>
- *
- * <p>Clients follow the server: a dedicated server tells each connecting client whether it is
- * activated, so the add-on only needs to be installed where the server runs (and in a
- * singleplayer/LAN-host game, which is its own server). A client that has the add-on but joins a
- * server without it stays flat, matching that server's collision.
- *
- * <p>Call {@link #registerActivation} during mod construction or common setup. A registration made
- * after a logical server has started applies from that server's next start, never mid-session.
+ * <p>Call {@link #enableSlopesByDefault} from your mod constructor. Every mod constructor runs
+ * before any server, dedicated or integrated, creates its server config, so the request is in
+ * place in time. A request made later only affects server config files created after it.
  */
 public final class LayeredBlockSlopes {
     private static final Logger LOGGER = LogUtils.getLogger();
 
+    /** NeoForge's own mod id rule ({@code [a-z][a-z0-9_]{1,63}}). */
+    private static final Pattern MOD_ID = Pattern.compile("[a-z][a-z0-9_]{1,63}");
+
+    private static final NavigableSet<String> REQUESTERS = new ConcurrentSkipListSet<>();
+
     private LayeredBlockSlopes() {}
 
     /**
-     * Turns slopes on for any logical server this game starts, on behalf of {@code modId} (the
-     * calling mod's own id). Idempotent; thread-safe.
+     * Asks for {@code enableSlantedSlopes} to default to {@code true} in server config files
+     * created from now on, on behalf of {@code modId} (the calling mod's own id). Never changes a
+     * value already in a file. Idempotent and thread-safe.
      *
      * @throws IllegalArgumentException if {@code modId} is not a valid mod id
      */
-    public static void registerActivation(String modId) {
-        SlopesActivationState state = SlopesActivationState.INSTANCE;
-        boolean added = state.register(modId);
-        if (!added) {
-            return;
+    public static void enableSlopesByDefault(String modId) {
+        if (modId == null || !MOD_ID.matcher(modId).matches()) {
+            throw new IllegalArgumentException("not a valid mod id: " + modId);
         }
-        if (state.lateRegistration()) {
-            LOGGER.warn("Layered Block Slopes: activation by {} registered after the server started; "
-                    + "it applies from the next server start", modId);
-        } else {
-            LOGGER.info("Layered Block Slopes: activated by {}", modId);
+        if (REQUESTERS.add(modId)) {
+            LOGGER.info("Layered Block Slopes: {} turns slopes on by default for new server configs "
+                    + "(enableSlantedSlopes); existing values are kept", modId);
         }
-    }
-
-    /** Whether any mod in this game instance registered an activation. */
-    public static boolean isActive() {
-        return SlopesActivationState.INSTANCE.hasLocalActivation();
-    }
-
-    /** The mod ids that registered an activation, sorted and read-only. */
-    public static Set<String> activations() {
-        return SlopesActivationState.INSTANCE.activations();
     }
 
     /**
-     * Whether slopes are in effect right now on this side (the same value every shape and render
-     * path reads). Safe from any thread at any time; never throws.
+     * The default NeoForge uses for {@code enableSlantedSlopes} right now: {@code true} once any
+     * mod called {@link #enableSlopesByDefault}, otherwise {@code false}.
+     */
+    public static boolean slopesOnByDefault() {
+        return !REQUESTERS.isEmpty();
+    }
+
+    /** The mod ids that asked for slopes by default, sorted and read-only. */
+    public static Set<String> defaultRequesters() {
+        return Collections.unmodifiableSet(new TreeSet<>(REQUESTERS));
+    }
+
+    /**
+     * Whether slopes are in effect right now on this side: the loaded (or, on a client, synced)
+     * value of {@code enableSlantedSlopes}, the same value every shape and render path reads.
+     * Safe from any thread at any time; never throws.
      */
     public static boolean isEnabled() {
         return SlantedSlopesConfig.isEnabled();
+    }
+
+    /** Test-only: forgets every request, so unit tests start from a base-only game. */
+    static void clearForTests() {
+        REQUESTERS.clear();
     }
 }

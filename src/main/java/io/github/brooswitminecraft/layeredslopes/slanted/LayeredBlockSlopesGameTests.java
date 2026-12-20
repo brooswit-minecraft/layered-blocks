@@ -14,15 +14,16 @@ import io.github.brooswitminecraft.layeredslopes.LayeredBlock;
 import io.github.brooswitminecraft.layeredslopes.LayeredSlopesMod;
 
 /**
- * Real-server evidence for the Layered Block Slopes hook: the effective state the server reports
- * matches the truth table ({@code legacy enableSlantedSlopes OR activation registered}), and a
- * real layered block's collision shape follows it -- flat when off, slanted when on.
+ * Real-server evidence for the one slopes switch: the effective state every shape and render path
+ * reads equals the server's loaded {@code enableSlantedSlopes} value, the default NeoForge used for
+ * a new file follows {@link LayeredBlockSlopes#slopesOnByDefault()}, and a real layered block's
+ * collision is flat when the value is {@code false} and slanted when it is {@code true}.
  *
- * <p>In this repo's own {@code runGameTestServer} (no add-on installed, fresh default config) this
- * proves that Layered Blocks alone stays flat. The Layered Block Slopes add-on's CI runs the
- * opposite case. Set the environment variable {@value #EXPECT_ENV} to {@code true} or {@code false}
- * to additionally pin the expected outcome (a fresh GameTest world is not otherwise asserted to
- * have the legacy key at its default).
+ * <p>In this repo's own {@code runGameTestServer} (no add-on installed, fresh world) the file is
+ * created with {@code false}, so this proves Layered Blocks alone stays flat; CI pins that with
+ * {@value #EXPECT_ENV}{@code =false}. The Layered Block Slopes add-on's CI runs the {@code true}
+ * case (fresh world with the add-on). Client agreement over a real connection is the
+ * dedicated-server join check in {@code tools/client-smoke/join_check.py}.
  */
 @GameTestHolder(LayeredSlopesMod.MODID)
 @PrefixGameTestTemplate(false)
@@ -32,17 +33,18 @@ public final class LayeredBlockSlopesGameTests {
     private LayeredBlockSlopesGameTests() {}
 
     @GameTest(template = "flat_platform")
-    public static void slopeCollisionFollowsLegacyKeyAndActivation(GameTestHelper helper) {
-        boolean legacy = SlantedSlopesConfig.legacyEnabled();
-        boolean activated = LayeredBlockSlopes.isActive();
+    public static void slopeCollisionFollowsTheServerConfig(GameTestHelper helper) {
+        // Server thread, server config loaded: reading the live value is safe here.
+        boolean configured = SlantedSlopesConfig.ENABLE_SLANTED_SLOPES.get();
+        boolean defaultValue = SlantedSlopesConfig.ENABLE_SLANTED_SLOPES.getDefault();
         boolean enabled = SlantedSlopesConfig.isEnabled();
-        String state = "legacy enableSlantedSlopes=" + legacy + ", activations=" + LayeredBlockSlopes.activations()
-                + ", effective=" + enabled;
+        String state = "enableSlantedSlopes=" + configured + ", default=" + defaultValue
+                + ", requesters=" + LayeredBlockSlopes.defaultRequesters() + ", effective=" + enabled;
 
-        helper.assertTrue(SlopesActivationState.INSTANCE.attachedServerActivated() == activated,
-                "the logical server must capture this game's activations at start: " + state);
-        helper.assertTrue(enabled == SlopesActivationState.effective(legacy, activated),
-                "effective state must be legacy OR activation: " + state);
+        helper.assertTrue(enabled == configured,
+                "the effective state must be the server's enableSlantedSlopes value and nothing else: " + state);
+        helper.assertTrue(defaultValue == LayeredBlockSlopes.slopesOnByDefault(),
+                "the default must be true exactly when a mod asked for slopes by default: " + state);
         String expected = System.getenv(EXPECT_ENV);
         if (expected != null && !expected.isBlank()) {
             helper.assertTrue(enabled == Boolean.parseBoolean(expected.trim()),

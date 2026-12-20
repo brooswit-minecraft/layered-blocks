@@ -1,5 +1,7 @@
 package io.github.brooswitminecraft.layeredslopes.slanted;
 
+import java.util.function.Supplier;
+
 import net.neoforged.fml.config.IConfigSpec;
 import net.neoforged.fml.config.ModConfig;
 import net.neoforged.fml.event.config.ModConfigEvent;
@@ -75,14 +77,18 @@ import io.github.brooswitminecraft.layeredslopes.LayeredSlopesMod;
  * cost of getting wrong for the on/off switch itself. {@link #cachedCollisionGridSize} is kept
  * current by the SAME lifecycle events (not a separate set), for the same reasons.
  *
- * <p>Layered Block Slopes add-on hook: {@link #ENABLE_SLANTED_SLOPES} is now the LEGACY switch.
- * It is kept exactly as it was (same key, same default, same file, never written by this mod), so
- * a pack that explicitly set it to {@code true} keeps slopes after updating, with or without the
- * add-on. {@link #isEnabled} additionally turns slopes on when the attached logical server has an
- * add-on activation registered through {@link LayeredBlockSlopes} -- no new key is added to this
- * file for that. The load/reload/unload handlers run through {@link
- * SlopesActivationState#tracking} so a change to the effective state also rebuilds client chunk
- * meshes.
+ * <p>Layered Block Slopes add-on: {@link #ENABLE_SLANTED_SLOPES} stays the ONE authority for
+ * slopes, on both sides, for exactly the sync reason above. The add-on does not add a second
+ * switch or a network channel; it only changes this key's DEFAULT. The default is a supplier,
+ * {@link LayeredBlockSlopes#slopesOnByDefault()}, which is {@code true} once any mod called
+ * {@link LayeredBlockSlopes#enableSlopesByDefault} from its constructor and {@code false}
+ * otherwise. NeoForge evaluates a default only when it creates this world's
+ * {@code serverconfig/layeredslopes-server.toml} or fills in a missing or invalid key while
+ * correcting it, and SERVER configs load when a server starts, after every mod constructor ran.
+ * A value already in the file is never rewritten by this mod: an explicit {@code true} stays
+ * sloped and a written {@code false} stays flat, with or without the add-on. Whatever value the
+ * server ends up with reaches every client, including older Layered Blocks clients that predate
+ * the add-on (they have the same key), through the same SERVER-config sync.
  */
 public final class SlantedSlopesConfig {
     public static final ModConfigSpec SPEC;
@@ -92,6 +98,15 @@ public final class SlantedSlopesConfig {
     /** John's round-16 default -- far coarser than the fixed {@code 16x16} grid PR #15 started from. */
     public static final int DEFAULT_COLLISION_GRID_SIZE = 3;
 
+    /**
+     * The default NeoForge writes for {@link #ENABLE_SLANTED_SLOPES} when it creates (or fills a
+     * missing key in) a world's server config: {@code true} when a mod such as the Layered Block
+     * Slopes add-on asked for slopes by default, otherwise {@code false}. Evaluated lazily, each
+     * time NeoForge asks, so registrations from mod constructors that run after this class
+     * initializes still count. See this class's own doc.
+     */
+    private static final Supplier<Boolean> DEFAULT_ENABLED = LayeredBlockSlopes::slopesOnByDefault;
+
     static {
         ModConfigSpec.Builder builder = new ModConfigSpec.Builder();
         ENABLE_SLANTED_SLOPES = builder
@@ -99,8 +114,10 @@ public final class SlantedSlopesConfig {
                         + "shared corner heights with its touching eligible neighbors of the same registered "
                         + "block and anchor, rendering and colliding as a slope instead of a flat per-layer-count "
                         + "box. No new blocks, items, or IDs are added either way; this only changes the shape "
-                        + "and appearance of blocks that already exist. Off by default.")
-                .define("enableSlantedSlopes", false);
+                        + "and appearance of blocks that already exist. Off by default; when this file is first "
+                        + "created with the Layered Block Slopes add-on installed, it is written as true. An existing "
+                        + "value is never changed.")
+                .define("enableSlantedSlopes", DEFAULT_ENABLED);
         COLLISION_GRID_SIZE = builder
                 .comment("The resolution (boxes per axis) SlantedRampShapes decomposes a slanted cell's "
                         + "COLLISION shape into -- collision only, never the rendered slope, which is unaffected "
@@ -139,24 +156,12 @@ public final class SlantedSlopesConfig {
     private SlantedSlopesConfig() {}
 
     /**
-     * Whether in-place slanted reshaping is currently in effect: this config's legacy {@link
-     * #ENABLE_SLANTED_SLOPES} key OR a Layered Block Slopes activation on the attached logical
-     * server (see {@link LayeredBlockSlopes} and {@link SlopesActivationState} for the truth table
-     * and how the client follows the server). Safe to call from either side, at any point in this
-     * config's lifecycle, from any thread -- two volatile-field reads that can never throw and
-     * never race a live config object, because they never touch one; see this class's own doc for
-     * how {@link #cachedEnabled} stays current instead.
+     * Whether in-place slanted reshaping is currently enabled. Safe to call from either side, at
+     * any point in this config's lifecycle, from any thread -- a plain volatile-field read that
+     * can never throw and never races a live config object, because it never touches one; see
+     * this class's own doc for how {@link #cachedEnabled} stays current instead.
      */
     public static boolean isEnabled() {
-        return SlopesActivationState.INSTANCE.isEnabled();
-    }
-
-    /**
-     * The legacy {@code enableSlantedSlopes} key alone, as last loaded/synced (see {@link
-     * #cachedEnabled}). {@code true} only when a pack explicitly opted in; Layered Blocks never
-     * writes this key itself.
-     */
-    public static boolean legacyEnabled() {
         return cachedEnabled;
     }
 
@@ -172,7 +177,7 @@ public final class SlantedSlopesConfig {
     /** Registered on the mod event bus by {@link LayeredSlopesMod}; fires once per config, on first load. */
     public static void onLoad(ModConfigEvent.Loading event) {
         if (isThisConfig(event.getConfig())) {
-            SlopesActivationState.INSTANCE.tracking(SlantedSlopesConfig::refreshFromLiveSpec);
+            refreshFromLiveSpec();
         }
     }
 
@@ -183,17 +188,15 @@ public final class SlantedSlopesConfig {
      */
     public static void onReload(ModConfigEvent.Reloading event) {
         if (isThisConfig(event.getConfig())) {
-            SlopesActivationState.INSTANCE.tracking(SlantedSlopesConfig::refreshFromLiveSpec);
+            refreshFromLiveSpec();
         }
     }
 
     /** Registered on the mod event bus by {@link LayeredSlopesMod}; fires on unload/disconnect teardown. */
     public static void onUnload(ModConfigEvent.Unloading event) {
         if (isThisConfig(event.getConfig())) {
-            SlopesActivationState.INSTANCE.tracking(() -> {
-                cachedEnabled = false;
-                cachedCollisionGridSize = DEFAULT_COLLISION_GRID_SIZE;
-            });
+            cachedEnabled = false;
+            cachedCollisionGridSize = DEFAULT_COLLISION_GRID_SIZE;
         }
     }
 

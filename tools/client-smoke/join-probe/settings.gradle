@@ -1,0 +1,16 @@
+// Standalone, CI-only build (NOT included by the root settings.gradle): a tiny probe mod used by
+// tools/client-smoke/join_check.py to run a real dedicated server and a real client with any set
+// of mod jars (this branch's Layered Blocks, an older Layered Blocks release, the Layered Block
+// Slopes add-on) and report what each side sees at a sloped test cell. Never built, tested or
+// released as part of Layered Blocks.
+pluginManagement {
+    repositories {
+        gradlePluginPortal()
+    }
+}
+
+plugins {
+    id "org.gradle.toolchains.foojay-resolver-convention" version "1.0.0"
+}
+
+rootProject.name = "layered-join-probe"

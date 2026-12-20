@@ -28,3 +28,6 @@ __pycache__/
 
 # Runtime logs from local GameTest server runs
 logs/
+
+# Disposable worlds/profiles from tools/client-smoke/join_check.py
+join-check-*/

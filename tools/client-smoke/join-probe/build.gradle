@@ -1,0 +1,72 @@
+plugins {
+    id 'java-library'
+    id 'net.neoforged.moddev' version '2.0.147'
+}
+
+// CI-only probe mod for tools/client-smoke/join_check.py. Reads the NeoForge/Minecraft/Parchment
+// versions from Layered Blocks' own gradle.properties so this run always matches the mod.
+def core = new Properties()
+file('../../../gradle.properties').withInputStream { core.load(it) }
+
+group = 'io.github.brooswitminecraft'
+version = '0.0.0'
+base { archivesName = 'layeredjoinprobe' }
+java.toolchain.languageVersion = JavaLanguageVersion.of(21)
+
+// -PprobeCompileJar=<jar>: the Layered Blocks jar the probe compiles against. join_check.py
+//   always passes the OLDEST supported release (v0.7.0), so the probe only links against API that
+//   every Layered Blocks client it may run beside actually has.
+// -PprobeModJars=<a.jar,b.jar>: the mod jars this process loads beside the probe (FML loads mod
+//   jars found on the run classpath). Different per process: e.g. the server gets this branch's
+//   Layered Blocks plus the add-on while the client gets an older Layered Blocks release.
+// -PprobeGameDir=<dir>: this process's disposable game directory.
+// -PprobeConnect=<host:port>: client only, the server to join on launch.
+def compileJar = findProperty('probeCompileJar')
+def modJars = ((findProperty('probeModJars') ?: '') as String).split(',').findAll { !it.isBlank() }
+def gameDir = findProperty('probeGameDir')
+def connect = findProperty('probeConnect')
+
+neoForge {
+    version = core.getProperty('neo_version')
+
+    parchment {
+        mappingsVersion = core.getProperty('parchment_mappings_version')
+        minecraftVersion = core.getProperty('parchment_minecraft_version')
+    }
+
+    runs {
+        client {
+            client()
+            if (gameDir) {
+                gameDirectory.set(file(gameDir))
+            }
+            if (connect) {
+                programArguments.addAll('--quickPlayMultiplayer', connect as String)
+            }
+        }
+        server {
+            server()
+            programArgument '--nogui'
+            if (gameDir) {
+                gameDirectory.set(file(gameDir))
+            }
+        }
+    }
+
+    mods {
+        layeredjoinprobe {
+            sourceSet(sourceSets.main)
+        }
+    }
+}
+
+dependencies {
+    if (compileJar) {
+        compileOnly files(compileJar)
+    }
+    modJars.each { runtimeOnly files(it) }
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+}
