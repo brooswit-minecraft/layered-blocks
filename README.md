@@ -52,9 +52,11 @@ unchanged from Dynamic Terrain's pre-split copy (verified against blob
 Layered Block Slopes is an optional add-on, developed in
 [brooswit-minecraft/layered-block-slopes](https://github.com/brooswit-minecraft/layered-block-slopes).
 **It is in development and has no release yet**, so there is nothing to
-install today. When installed alongside this mod, it turns on this mod's
-single synchronized SERVER setting, `enableSlantedSlopes`, for new worlds.
-Existing worlds keep their `enableSlantedSlopes` value. It is not the
+install today. Planned behavior, with a compatible Layered Blocks release:
+while the add-on is installed on the server, slopes are on, in new and
+existing worlds. It does not turn on or edit the `enableSlantedSlopes`
+setting, which keeps its saved value; removing the add-on leaves that
+setting in charge again. It is not the
 historical `slanted-layered-slopes-prototype/` described under
 "Historical prototype notes" below.
 
