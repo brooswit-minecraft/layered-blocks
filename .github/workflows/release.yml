@@ -5,8 +5,11 @@ name: Release
 # highest `bump:` level among those fragments (see changelog.d/README.md);
 # nothing is committed back to main -- the tag and the GitHub release are
 # the only record of what shipped. The GitHub release jar is the shipped
-# artifact. There is no Modrinth publishing here yet. No workflow_dispatch
-# retry trigger exists, so there is no "replay an old run" path to support.
+# artifact. After a new GitHub release, modrinth-publish.yml sends that same
+# jar to Modrinth; it only warns while the Modrinth secret and variable are
+# missing. No workflow_dispatch retry trigger exists here, so there is no
+# "replay an old run" path to support; modrinth-publish.yml has its own
+# manual trigger for an existing release.
 on:
   push:
     branches: [main]
@@ -21,6 +24,9 @@ concurrency:
 jobs:
   release:
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      new: ${{ steps.version.outputs.new }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -74,3 +80,11 @@ jobs:
         run: |
           gh release create "v$VERSION" "build/libs/layeredslopes-$VERSION.jar" \
             --target "$GITHUB_SHA" --title "Layered Blocks $VERSION" --notes-file release-notes.md
+
+  modrinth:
+    needs: release
+    if: needs.release.outputs.new == 'true'
+    uses: ./.github/workflows/modrinth-publish.yml
+    with:
+      version: ${{ needs.release.outputs.version }}
+    secrets: inherit

@@ -1,0 +1,131 @@
+# Creates the Layered Blocks Modrinth project as a DRAFT, once. Adapted from Dynamic Atmosphere's
+# modrinth-draft-create.yml.
+#
+# workflow_dispatch only. The default run is a dry run: it needs no token, checks that the slug
+# is free and prints the exact payload a live create would send. The live create runs only when
+# `confirm` is typed as exactly CREATE-LAYERED-BLOCKS-PROJECT, because it claims the slug for good
+# and can't be re-run to fix a typo.
+#
+# `rinth project create` makes a draft with no versions and never submits it for review. This
+# workflow adds no submit step. After a live create, record the printed project id as the
+# repository variable MODRINTH_PROJECT_ID (this workflow can't set variables).
+name: Modrinth project create
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: >-
+          Leave blank to dry-run. To run the LIVE, one-time project create, type exactly:
+          CREATE-LAYERED-BLOCKS-PROJECT
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  RINTH: github:brooswit-minecraft/rinth#v0.10.0
+  SLUG: layered-blocks
+  TITLE: Layered Blocks
+  PROJECT_TYPE: mod
+  LICENSE: MIT
+  # Modrinth mod categories: other mods build on Layered Blocks (library), and it adds building
+  # blocks (decoration).
+  CATEGORY_1: library
+  CATEGORY_2: decoration
+  # The blocks must exist on both sides.
+  CLIENT_SIDE: required
+  SERVER_SIDE: required
+
+jobs:
+  create:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+
+      - name: Record the rinth commit
+        run: |
+          sha=$(git ls-remote https://github.com/brooswit-minecraft/rinth "${RINTH#*#}" | cut -f1)
+          echo "rinth \`$RINTH\` resolved to \`$sha\`" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Check that the slug is free
+        run: |
+          code=$(curl -s -o /dev/null -w '%{http_code}' -A "brooswit-minecraft/layered-blocks-release" \
+            "https://api.modrinth.com/v2/project/$SLUG")
+          case "$code" in
+            404) echo "Slug \`$SLUG\` is free." >> "$GITHUB_STEP_SUMMARY" ;;
+            200) echo "::error::Modrinth already has a project at slug '$SLUG'. Don't pick another slug here: check who owns it first."; exit 1 ;;
+            *) echo "::error::Unexpected HTTP $code checking slug '$SLUG'"; exit 1 ;;
+          esac
+
+      - name: Dry-run project create
+        if: inputs.confirm != 'CREATE-LAYERED-BLOCKS-PROJECT'
+        run: |
+          bunx --bun "$RINTH" --json project create \
+            --slug "$SLUG" --title "$TITLE" \
+            --description "$(cat modrinth/short-description.txt)" --body-file modrinth/body.md \
+            --project-type "$PROJECT_TYPE" --client-side "$CLIENT_SIDE" --server-side "$SERVER_SIDE" \
+            --license "$LICENSE" --category "$CATEGORY_1" --category "$CATEGORY_2" \
+            --source-url "https://github.com/$GITHUB_REPOSITORY" \
+            --issues-url "https://github.com/$GITHUB_REPOSITORY/issues" \
+            --dry-run | tee dry-run-payload.json
+          {
+            echo "### Dry run (nothing written, no token used)"
+            echo '```json'
+            cat dry-run-payload.json
+            echo '```'
+            echo "To create the project, run this workflow again with confirm set to exactly CREATE-LAYERED-BLOCKS-PROJECT."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: LIVE project create (one time, writes to Modrinth)
+        if: inputs.confirm == 'CREATE-LAYERED-BLOCKS-PROJECT'
+        env:
+          MODRINTH_TOKEN: ${{ secrets.MODRINTH_TOKEN }}
+        run: |
+          if [ -z "$MODRINTH_TOKEN" ]; then
+            echo "::error::Add the MODRINTH_TOKEN repository secret before the live create."
+            exit 1
+          fi
+          set +e
+          bunx --bun "$RINTH" --json project create \
+            --slug "$SLUG" --title "$TITLE" \
+            --description "$(cat modrinth/short-description.txt)" --body-file modrinth/body.md \
+            --project-type "$PROJECT_TYPE" --client-side "$CLIENT_SIDE" --server-side "$SERVER_SIDE" \
+            --license "$LICENSE" --category "$CATEGORY_1" --category "$CATEGORY_2" \
+            --source-url "https://github.com/$GITHUB_REPOSITORY" \
+            --issues-url "https://github.com/$GITHUB_REPOSITORY/issues" \
+            > create.stdout.log 2> create.stderr.log
+          ec=$?
+          set -e
+          project_id=""
+          if [ "$ec" = 0 ]; then project_id=$(jq -r '.id // empty' create.stdout.log); fi
+          {
+            echo "### LIVE project create"
+            echo "- exit code: \`$ec\`"
+            if [ -n "$project_id" ]; then
+              echo "- **project id: \`$project_id\`**. Set it as repository variable MODRINTH_PROJECT_ID here, and as LAYERED_BLOCKS_MODRINTH_PROJECT_ID in dynamic-atmosphere."
+            fi
+            echo '```'
+            echo "-- stdout --"; cat create.stdout.log
+            echo "-- stderr --"; cat create.stderr.log
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$ec" != 0 ]; then
+            echo "::error::rinth project create exited $ec; see the job summary."
+            exit 1
+          fi
+
+      - name: Keep the create output
+        if: always() && inputs.confirm == 'CREATE-LAYERED-BLOCKS-PROJECT'
+        uses: actions/upload-artifact@v4
+        with:
+          name: modrinth-project-create
+          path: |
+            create.stdout.log
+            create.stderr.log
+          if-no-files-found: ignore
+          retention-days: 30

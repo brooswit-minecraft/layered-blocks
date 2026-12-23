@@ -1,0 +1,1 @@
+Layered floor and ceiling blocks in 1/16 steps for NeoForge 1.21.1: 60+ vanilla materials that stack, fall and collide as real partial blocks. Base mod for the Layered Blocks family.
