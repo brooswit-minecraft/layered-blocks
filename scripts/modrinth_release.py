@@ -4,11 +4,14 @@
 Adapted from Dynamic Atmosphere's release scripts. The jar given is always the asset of the
 GitHub release, so Modrinth gets byte-for-byte the file GitHub already ships.
 
+  modrinth_release.py identity     checks that PROJECT_ID is the Layered Blocks project (its id,
+                                   slug layered-blocks and type mod) before anything edits it.
   modrinth_release.py check JAR    prints exists=true|false. Fails if Modrinth already has this
                                    version number with a different file or metadata: a version is
                                    never overwritten.
-  modrinth_release.py verify JAR   authenticated read-back by the jar's sha512, with retries.
-                                   Prints modrinth_version_id, sha1, sha512, download_url,
+  modrinth_release.py verify JAR   authenticated read-back by the jar's sha512, with retries:
+                                   project, version number, both hashes, loader, game version
+                                   and channel. Prints modrinth_version_id, sha1, sha512, download_url,
                                    file_name.
   modrinth_release.py sync JAR     sets this version's environment from modrinth/project.json and,
                                    when submit_for_review is true, submits a draft project for
@@ -29,15 +32,24 @@ USER_AGENT = "brooswit-minecraft/layered-blocks-release"
 GAME_VERSIONS = ["1.21.1"]
 LOADERS = ["neoforge"]
 CHANNEL = "release"
+EXPECTED_SLUG = "layered-blocks"
+EXPECTED_TYPE = "mod"
+
+
+def metadata_errors(record):
+    """How a version's loader, game version and channel differ from what this workflow publishes."""
+    errors = []
+    for key, expected in (("loaders", LOADERS), ("game_versions", GAME_VERSIONS), ("version_type", CHANNEL)):
+        if record.get(key) != expected:
+            errors.append(f"{key} is {record.get(key)!r}, expected {expected!r}")
+    return errors
 
 
 def matches(record, version, artifact):
     files = record.get("files", [])
     return (
         record.get("version_number") == version
-        and record.get("loaders") == LOADERS
-        and record.get("game_versions") == GAME_VERSIONS
-        and record.get("version_type") == CHANNEL
+        and not metadata_errors(record)
         and len(files) == 1
         and files[0].get("hashes", {}).get("sha512") == hashlib.sha512(artifact).hexdigest()
     )
@@ -59,6 +71,21 @@ def lookup_version_file(sha512, token, fetch):
         raise
     except (URLError, TimeoutError):
         return None
+
+
+def identity(project, token, fetch=urlopen):
+    """Fails unless PROJECT_ID names the Layered Blocks project itself."""
+    found = _get(fetch, f"https://api.modrinth.com/v2/project/{project}", token)
+    errors = []
+    if found.get("id") != project:
+        errors.append(f"MODRINTH_PROJECT_ID should be the project's id; Modrinth's id for it is {found.get('id')!r}")
+    if found.get("slug") != EXPECTED_SLUG:
+        errors.append(f"slug is {found.get('slug')!r}, expected {EXPECTED_SLUG!r}")
+    if found.get("project_type") != EXPECTED_TYPE:
+        errors.append(f"project type is {found.get('project_type')!r}, expected {EXPECTED_TYPE!r}")
+    if errors:
+        raise SystemExit("::error::MODRINTH_PROJECT_ID is not the Layered Blocks project: " + "; ".join(errors))
+    return found
 
 
 def check(project, version, artifact, token, fetch=urlopen):
@@ -97,6 +124,10 @@ def verify(project, version, artifact, token, *, attempts=5, delay_seconds=5, fe
             elif entry.get("hashes", {}).get("sha1") != sha1:
                 last_error = f"sha1 differs: built {sha1}, Modrinth {entry.get('hashes', {}).get('sha1')}"
                 entry = None
+            elif metadata_errors(record):
+                # The right file under the wrong metadata won't change by waiting.
+                raise SystemExit("::error::Modrinth version " + version + " has the wrong metadata: "
+                                 + "; ".join(metadata_errors(record)))
         if entry is not None:
             return {"modrinth_version_id": record["id"], "sha1": sha1, "sha512": sha512,
                     "download_url": entry["url"], "file_name": entry["filename"]}
@@ -151,12 +182,18 @@ def _v3_api(token):
 
 
 def main(argv):
-    if len(argv) != 3 or argv[1] not in ("check", "verify", "sync"):
+    if not ((len(argv) == 2 and argv[1] == "identity")
+            or (len(argv) == 3 and argv[1] in ("check", "verify", "sync"))):
         print(__doc__)
         return 2
-    command, jar = argv[1], argv[2]
-    project, version, token = os.environ["PROJECT_ID"], os.environ["VERSION"], os.environ["MODRINTH_TOKEN"]
-    artifact = Path(jar).read_bytes()
+    command = argv[1]
+    project, token = os.environ["PROJECT_ID"], os.environ["MODRINTH_TOKEN"]
+    if command == "identity":
+        found = identity(project, token)
+        print(f"Modrinth project {found['id']} is {found.get('title')!r} (slug {found['slug']}).")
+        return 0
+    version = os.environ["VERSION"]
+    artifact = Path(argv[2]).read_bytes()
     if command == "check":
         print(f"exists={'true' if check(project, version, artifact, token) else 'false'}")
     elif command == "verify":

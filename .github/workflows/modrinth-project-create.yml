@@ -26,7 +26,8 @@ permissions:
   contents: read
 
 env:
-  RINTH: github:brooswit-minecraft/rinth#v0.10.0
+  # rinth v0.10.0, pinned to the commit that tag points to.
+  RINTH: github:brooswit-minecraft/rinth#3f7742d33f26c7beaa25ba7b4e8f05b71cb7c97a
   SLUG: layered-blocks
   TITLE: Layered Blocks
   PROJECT_TYPE: mod
@@ -47,10 +48,14 @@ jobs:
 
       - uses: oven-sh/setup-bun@v2
 
-      - name: Record the rinth commit
+      - name: Check the pinned rinth commit is still v0.10.0
         run: |
-          sha=$(git ls-remote https://github.com/brooswit-minecraft/rinth "${RINTH#*#}" | cut -f1)
-          echo "rinth \`$RINTH\` resolved to \`$sha\`" >> "$GITHUB_STEP_SUMMARY"
+          tag=$(git ls-remote https://github.com/brooswit-minecraft/rinth 'refs/tags/v0.10.0^{}' | cut -f1)
+          echo "rinth pinned at \`${RINTH#*#}\`; tag v0.10.0 is \`$tag\`" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$tag" != "${RINTH#*#}" ]; then
+            echo "::error::rinth tag v0.10.0 no longer points at the pinned commit; check rinth before running this."
+            exit 1
+          fi
 
       - name: Check that the slug is free
         run: |

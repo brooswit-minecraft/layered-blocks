@@ -87,4 +87,6 @@ jobs:
     uses: ./.github/workflows/modrinth-publish.yml
     with:
       version: ${{ needs.release.outputs.version }}
-    secrets: inherit
+    # Only the Modrinth token, by name; no other secret reaches the publish workflow.
+    secrets:
+      MODRINTH_TOKEN: ${{ secrets.MODRINTH_TOKEN }}

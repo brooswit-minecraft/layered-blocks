@@ -62,6 +62,36 @@ class CheckTest(unittest.TestCase):
             mr.check("P", "0.8.0", JAR, "t", fake_fetch({LIST: [], FILE: record(project="Q")}))
 
 
+    def test_same_file_with_other_metadata_is_refused(self):
+        with self.assertRaises(SystemExit):
+            mr.check("P", "0.8.0", JAR, "t", fake_fetch({LIST: [record(version_type="beta")]}))
+
+
+PROJECT = "https://api.modrinth.com/v2/project/P"
+
+
+class IdentityTest(unittest.TestCase):
+    def project(self, **overrides):
+        value = {"id": "P", "slug": "layered-blocks", "project_type": "mod", "title": "Layered Blocks"}
+        value.update(overrides)
+        return value
+
+    def test_layered_blocks_project(self):
+        self.assertEqual(mr.identity("P", "t", fake_fetch({PROJECT: self.project()}))["slug"], "layered-blocks")
+
+    def test_wrong_slug(self):
+        with self.assertRaises(SystemExit):
+            mr.identity("P", "t", fake_fetch({PROJECT: self.project(slug="dynamic-atmosphere")}))
+
+    def test_slug_given_instead_of_id(self):
+        with self.assertRaises(SystemExit):
+            mr.identity("P", "t", fake_fetch({PROJECT: self.project(id="Q")}))
+
+    def test_wrong_type(self):
+        with self.assertRaises(SystemExit):
+            mr.identity("P", "t", fake_fetch({PROJECT: self.project(project_type="modpack")}))
+
+
 class VerifyTest(unittest.TestCase):
     def test_match(self):
         result = mr.verify("P", "0.8.0", JAR, "t", fetch=fake_fetch({FILE: record()}), sleep=lambda s: None)
@@ -71,6 +101,27 @@ class VerifyTest(unittest.TestCase):
     def test_never_appears(self):
         with self.assertRaises(SystemExit):
             mr.verify("P", "0.8.0", JAR, "t", attempts=2, fetch=fake_fetch({FILE: 404}), sleep=lambda s: None)
+
+    def test_wrong_project(self):
+        with self.assertRaises(SystemExit):
+            mr.verify("P", "0.8.0", JAR, "t", attempts=1, fetch=fake_fetch({FILE: record(project="Q")}),
+                      sleep=lambda s: None)
+
+    def test_wrong_loader(self):
+        with self.assertRaises(SystemExit) as raised:
+            mr.verify("P", "0.8.0", JAR, "t", fetch=fake_fetch({FILE: record(loaders=["forge"])}),
+                      sleep=lambda s: self.fail("metadata errors must not be retried"))
+        self.assertIn("loaders", str(raised.exception))
+
+    def test_wrong_game_version(self):
+        with self.assertRaises(SystemExit):
+            mr.verify("P", "0.8.0", JAR, "t", fetch=fake_fetch({FILE: record(game_versions=["1.21"])}),
+                      sleep=lambda s: None)
+
+    def test_wrong_channel(self):
+        with self.assertRaises(SystemExit):
+            mr.verify("P", "0.8.0", JAR, "t", fetch=fake_fetch({FILE: record(version_type="alpha")}),
+                      sleep=lambda s: None)
 
     def test_wrong_sha1(self):
         with self.assertRaises(SystemExit):
