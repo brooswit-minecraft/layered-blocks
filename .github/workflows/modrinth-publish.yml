@@ -1,0 +1,154 @@
+# Publishes one Layered Blocks GitHub release to Modrinth.
+#
+# Called by release.yml right after it publishes a new GitHub release, and runnable by hand
+# (workflow_dispatch) to publish a release that already exists on GitHub, e.g. v0.8.0 once the
+# Modrinth project is set up. Either way the file sent to Modrinth is the GitHub release asset
+# itself, downloaded here, so both sites ship the same bytes.
+#
+# Needs the repository secret MODRINTH_TOKEN and variable MODRINTH_PROJECT_ID (see README,
+# "Modrinth"). release.yml passes only that one secret, by name. The token is set only on the
+# steps that call Modrinth, never on checkout, downloads or tool setup. Until both exist, the automatic path only warns and the GitHub release stands on
+# its own, exactly as before; a manual run fails instead, since publishing was what it was asked
+# to do.
+#
+# Before it edits anything, the run checks that MODRINTH_PROJECT_ID really is the layered-blocks
+# project. Never overwrites: if Modrinth already has the version number, it must be this exact file with
+# the same metadata (then this run only re-verifies it), otherwise the run fails.
+name: Modrinth publish
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: Released version, without the leading v
+        required: true
+        type: string
+    secrets:
+      MODRINTH_TOKEN:
+        description: Modrinth token with Read/Write projects and Create/Read/Write versions
+        required: false
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Existing GitHub release to publish to Modrinth, without the leading v (e.g. 0.8.0)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: layered-blocks-modrinth
+  cancel-in-progress: false
+
+env:
+  # rinth v0.10.0, pinned to the commit that tag points to (git ls-remote ... refs/tags/v0.10.0^{}),
+  # so a moved tag can't change what runs with the token.
+  RINTH: github:brooswit-minecraft/rinth#3f7742d33f26c7beaa25ba7b4e8f05b71cb7c97a
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ inputs.version }}
+      PROJECT_ID: ${{ vars.MODRINTH_PROJECT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check Modrinth configuration
+        id: config
+        env:
+          MANUAL: ${{ github.event_name == 'workflow_dispatch' }}
+          # Only whether the secret is set; the token itself stays out of this step.
+          HAS_TOKEN: ${{ secrets.MODRINTH_TOKEN != '' }}
+        run: |
+          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::version must look like 0.8.0, got '$VERSION'"
+            exit 1
+          fi
+          missing=()
+          [ "$HAS_TOKEN" = true ] || missing+=("secret MODRINTH_TOKEN")
+          [ -n "$PROJECT_ID" ] || missing+=("variable MODRINTH_PROJECT_ID")
+          if [ ${#missing[@]} -gt 0 ]; then
+            message="Modrinth publishing is not set up yet (missing ${missing[*]}); v$VERSION is on GitHub only."
+            echo "Modrinth: $message" >> "$GITHUB_STEP_SUMMARY"
+            if [ "$MANUAL" = true ]; then
+              echo "::error::$message"
+              exit 1
+            fi
+            echo "::warning::$message"
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Download the GitHub release jar and notes
+        if: steps.config.outputs.ready == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p release
+          gh release download "v$VERSION" --repo "$GITHUB_REPOSITORY" --pattern "layeredslopes-$VERSION.jar" --dir release
+          gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" --json body --jq .body > release/notes.md
+          echo "jar sha512: $(sha512sum "release/layeredslopes-$VERSION.jar" | cut -d' ' -f1)"
+
+      - uses: oven-sh/setup-bun@v2
+        if: steps.config.outputs.ready == 'true'
+
+      - name: Check that MODRINTH_PROJECT_ID is the Layered Blocks project
+        if: steps.config.outputs.ready == 'true'
+        env:
+          MODRINTH_TOKEN: ${{ secrets.MODRINTH_TOKEN }}
+        run: python3 scripts/modrinth_release.py identity
+
+      - name: Update the Modrinth listing from modrinth/
+        if: steps.config.outputs.ready == 'true'
+        env:
+          MODRINTH_TOKEN: ${{ secrets.MODRINTH_TOKEN }}
+        run: |
+          bunx --bun "$RINTH" project edit "$PROJECT_ID" \
+            --body-file modrinth/body.md --description "$(cat modrinth/short-description.txt)" \
+            --source-url "https://github.com/$GITHUB_REPOSITORY" \
+            --issues-url "https://github.com/$GITHUB_REPOSITORY/issues" --license MIT
+
+      - name: Check for an existing Modrinth version
+        if: steps.config.outputs.ready == 'true'
+        id: existing
+        env:
+          MODRINTH_TOKEN: ${{ secrets.MODRINTH_TOKEN }}
+        run: python3 scripts/modrinth_release.py check "release/layeredslopes-$VERSION.jar" >> "$GITHUB_OUTPUT"
+
+      - name: Publish the Modrinth version
+        if: steps.config.outputs.ready == 'true' && steps.existing.outputs.exists != 'true'
+        env:
+          MODRINTH_TOKEN: ${{ secrets.MODRINTH_TOKEN }}
+        run: |
+          bunx --bun "$RINTH" publish "$PROJECT_ID" \
+            --file "release/layeredslopes-$VERSION.jar" \
+            --version "$VERSION" --name "Layered Blocks $VERSION" --changelog-file release/notes.md \
+            --game-version 1.21.1 --loader neoforge --channel release
+
+      - name: Set the version's environment and review state
+        if: steps.config.outputs.ready == 'true'
+        env:
+          MODRINTH_TOKEN: ${{ secrets.MODRINTH_TOKEN }}
+        run: python3 scripts/modrinth_release.py sync "release/layeredslopes-$VERSION.jar"
+
+      # "The publish step exited 0" is not proof: look the file up by its sha512 and check the
+      # project, version number, both hashes, loader, game version and channel. Runs even when
+      # the version already existed.
+      - name: Verify the Modrinth version (authenticated read-back)
+        if: steps.config.outputs.ready == 'true'
+        id: readback
+        env:
+          MODRINTH_TOKEN: ${{ secrets.MODRINTH_TOKEN }}
+        run: python3 scripts/modrinth_release.py verify "release/layeredslopes-$VERSION.jar" | tee -a "$GITHUB_OUTPUT"
+
+      - name: Summary
+        if: steps.config.outputs.ready == 'true'
+        env:
+          VERSION_ID: ${{ steps.readback.outputs.modrinth_version_id }}
+          EXISTED: ${{ steps.existing.outputs.exists }}
+        run: |
+          if [ "$EXISTED" = true ]; then action="already published, re-verified"; else action="published and verified"; fi
+          echo "Modrinth: Layered Blocks $VERSION $action (project $PROJECT_ID, version $VERSION_ID)." >> "$GITHUB_STEP_SUMMARY"
