@@ -147,6 +147,14 @@ One-time setup:
 6. Submit the project for review on Modrinth. Approval is up to Modrinth's
    moderators.
 
+### CurseForge and Nexus Mods
+
+GitHub releases are the original; other sites only get the same jar. CurseForge publishing is prepared but
+off (`curseforge_publishing=disabled` in `distribution.properties`), and it never starts by itself: see
+[docs/curseforge-publishing.md](docs/curseforge-publishing.md). Nexus Mods is done by hand with
+[docs/nexus-release-checklist.md](docs/nexus-release-checklist.md). Each new GitHub release also carries a
+`.sha512` file for its jar.
+
 ## Historical prototype notes: Slanted Layered Slopes Gradle prototype (MINECRAFT-621)
 
 **Historical only.** `slanted-layered-slopes-prototype/` is an earlier

@@ -78,7 +78,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.version.outputs.version }}
         run: |
-          gh release create "v$VERSION" "build/libs/layeredslopes-$VERSION.jar" \
+          jar="layeredslopes-$VERSION.jar"
+          (cd build/libs && sha512sum "$jar" > "$jar.sha512")
+          gh release create "v$VERSION" "build/libs/$jar" "build/libs/$jar.sha512" \
             --target "$GITHUB_SHA" --title "Layered Blocks $VERSION" --notes-file release-notes.md
 
   modrinth:
