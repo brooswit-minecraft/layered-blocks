@@ -7,6 +7,14 @@ mods; it isn't used here, and using it would be a separate decision.
 Rules last read on December 23, 2026. Read the two linked pages again before the first upload, because new
 AI rules apply in full from January 2, 2027.
 
+## Published so far
+
+The page is [Layered Blocks, mod 1624](https://www.nexusmods.com/minecraft/mods/1624). Add a row for each later upload.
+
+| Version | Nexus file | GitHub jar's SHA-256 | Checked |
+| --- | --- | --- | --- |
+| 0.8.0 | 5898, a zip holding only the untouched jar | `2c5e42fb4ca134560200c1ae9f2f04729851963e17c32b903a7b907c495a6e32` | December 23, 2026: scan passed, and the public download holds the same jar, byte for byte |
+
 ## Before the first page
 
 - [ ] The release exists on GitHub and is the one to list.
@@ -53,11 +61,12 @@ Nexus requires disclosure and allows AI-made mods when the tag is right. Its [AI
 - [ ] The account's owner reads the whole page, then publishes it.
 - [ ] After the virus scan, download the file from the page and compare the jar's sha256 again.
 - [ ] Install that download on a clean NeoForge 1.21.1 server and client, and start both.
-- [ ] Add the page's link to the README in a pull request.
+- [x] Add the page's link to the README in a pull request.
 
 ## Each later release
 
 - [ ] Repeat "Get the exact file" and "Publish and check".
+- [ ] Add the upload to "Published so far" in a pull request.
 - [ ] Upload the new version, move the previous main file to old files, and add the changelog.
 - [ ] Check that the tags and requirements are still right.
 

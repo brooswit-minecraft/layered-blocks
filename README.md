@@ -116,6 +116,8 @@ hand.
 
 ### CurseForge and Nexus Mods
 
+Layered Blocks is also on [Nexus Mods](https://www.nexusmods.com/minecraft/mods/1624).
+
 GitHub releases are the original; other sites only get the same jar. CurseForge publishing is prepared but
 off (`curseforge_publishing=disabled` in `distribution.properties`), and it never starts by itself: see
 [docs/curseforge-publishing.md](docs/curseforge-publishing.md). Nexus Mods is done by hand with
