@@ -13,61 +13,47 @@ rebuilt: the file is the GitHub release asset, checked against GitHub's own dige
 
 RELEASE_JSON is GitHub's API record of the release; DIR holds its downloaded assets.
 Environment: VERSION, and for `send` also CURSEFORGE_TOKEN and APPROVED_SHA256.
+`send` writes the output `outcome`: sent (with file_id), not-sent, or unknown when CurseForge may have
+kept a file without saying so. curseforge_record.py turns that into the lasting record.
 
 What the official API can't do, so this script can't either: list a project's files, name the
 project behind an ID, or return the hash of what it received. A person checks those on CurseForge,
 which is why every upload is held for a manual release there.
 """
 import hashlib
-import io
 import json
 import os
 import re
 import sys
-import tomllib
 import uuid
-import zipfile
 from pathlib import Path
 from urllib.error import HTTPError, URLError
-from urllib.request import HTTPRedirectHandler, Request, build_opener
+from urllib.request import Request
+
+from distribution import (MINECRAFT, MOD_ID, MOD_NAME, SETTINGS_FILE, USER_AGENT, check_jar, check_release,
+                          default_fetch, fail, printable, read_properties, release_notes, release_type,
+                          write_env_file)
 
 SITE = "https://minecraft.curseforge.com"
-USER_AGENT = "brooswit-minecraft/layered-blocks-release"
-MOD_ID = "layeredslopes"
-MOD_NAME = "Layered Blocks"
-MINECRAFT = "1.21.1"
 # CurseForge's names for the Minecraft version, the loader and the sides the mod runs on.
 GAME_VERSION_NAMES = [MINECRAFT, "NeoForge", "Client", "Server"]
-# Mods in neoforge.mods.toml that are game versions on CurseForge, not related projects.
-PLATFORM = {"minecraft", "neoforge"}
 RELATION_TYPES = {"required": "requiredDependency", "optional": "optionalDependency",
                   "incompatible": "incompatible"}
-# Mod id -> CurseForge project, for each mod this jar's neoforge.mods.toml names besides PLATFORM.
+# Mod id -> CurseForge project, for each mod this jar's neoforge.mods.toml names besides the platform.
 # Copy both values from the project's own page. Layered Blocks needs no other mod.
 CURSEFORGE_PROJECTS = {}
 SETTINGS = ("curseforge_publishing", "curseforge_project_id", "curseforge_project_slug")
-DEFAULT_SETTINGS_FILE = Path(__file__).resolve().parents[1] / "distribution.properties"
-VERSION_RE = re.compile(r"^\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$")
+# Answers that mean CurseForge turned the request down. Any other failure may hide a kept file.
+REFUSED = {400, 401, 403, 404, 413, 415, 422, 429}
 
 
-def fail(message):
-    raise SystemExit(f"::error::{message}")
+class Refused(SystemExit):
+    """CurseForge said no, so no file was kept."""
 
 
 def read_settings(text):
     """The checked-in CurseForge settings. Anything missing, doubled or half filled in fails."""
-    found = {key: [] for key in SETTINGS}
-    for raw in text.splitlines():
-        line = raw.strip()
-        if not line or line.startswith("#"):
-            continue
-        key, sep, value = line.partition("=")
-        if sep and key.strip() in found:
-            found[key.strip()].append(value.strip())
-    for key, values in found.items():
-        if len(values) != 1:
-            fail(f"distribution.properties must set {key} exactly once (found {len(values)})")
-    switch, project, slug = (found[key][0] for key in SETTINGS)
+    switch, project, slug = read_properties(text, SETTINGS)
     if switch not in ("enabled", "disabled"):
         fail(f"curseforge_publishing must be enabled or disabled, not {switch!r}")
     if project and not re.fullmatch(r"[1-9][0-9]*", project):
@@ -77,68 +63,6 @@ def read_settings(text):
     if switch == "enabled" and not (project and slug):
         fail("curseforge_publishing is enabled without both curseforge_project_id and curseforge_project_slug")
     return {"enabled": switch == "enabled", "project": project, "slug": slug}
-
-
-def release_type(prerelease, version):
-    """CurseForge's release, beta or alpha for a GitHub release.
-
-    GitHub only knows prerelease or not. A prerelease is alpha when its version says so, else beta.
-    """
-    suffix = version.partition("-")[2]
-    if not prerelease:
-        if suffix:
-            fail(f"v{version} has a prerelease version but GitHub marks it as a full release. "
-                 "Correct the GitHub release first.")
-        return "release"
-    return "alpha" if suffix.lower().startswith("alpha") else "beta"
-
-
-def check_release(release, version, directory):
-    """Returns the release's jar bytes, after checking they are what GitHub published."""
-    if not VERSION_RE.match(version):
-        fail(f"version must look like 0.8.0, got {version!r}")
-    if release.get("tag_name") != f"v{version}":
-        fail(f"GitHub returned the release {release.get('tag_name')!r}, expected 'v{version}'")
-    if release.get("draft") is not False:
-        fail(f"the GitHub release v{version} is a draft, not a published release")
-    if not isinstance(release.get("prerelease"), bool):
-        fail("GitHub's record doesn't say whether this is a prerelease")
-    name = f"{MOD_ID}-{version}.jar"
-    assets = {asset.get("name"): asset for asset in release.get("assets", [])}
-    if name not in assets:
-        fail(f"the GitHub release v{version} has no {name}")
-    jar = (Path(directory) / name).read_bytes()
-    published = assets[name].get("digest") or ""
-    if not published.startswith("sha256:"):
-        fail(f"GitHub gives no sha256 for {name}, so the download can't be checked")
-    actual = hashlib.sha256(jar).hexdigest()
-    if published != f"sha256:{actual}":
-        fail(f"{name} is not the file GitHub published: {published} there, sha256:{actual} here")
-    # Releases made before checksum files have only GitHub's own digest.
-    if f"{name}.sha512" in assets:
-        fields = (Path(directory) / f"{name}.sha512").read_text(encoding="utf-8").split()
-        if fields != [hashlib.sha512(jar).hexdigest(), name]:
-            fail(f"{name} doesn't match the published {name}.sha512")
-    return jar
-
-
-def check_jar(jar, version):
-    """Checks the jar's own metadata and returns its dependencies on other mods."""
-    try:
-        with zipfile.ZipFile(io.BytesIO(jar)) as archive:
-            toml = tomllib.loads(archive.read("META-INF/neoforge.mods.toml").decode("utf-8"))
-    except (zipfile.BadZipFile, KeyError, UnicodeDecodeError, tomllib.TOMLDecodeError) as error:
-        fail(f"the jar has no readable META-INF/neoforge.mods.toml ({error})")
-    mods = [(mod.get("modId"), mod.get("version")) for mod in toml.get("mods", [])]
-    if mods != [(MOD_ID, version)]:
-        fail(f"the jar holds {mods}, expected only {MOD_ID} {version}")
-    dependencies = toml.get("dependencies", {}).get(MOD_ID, [])
-    required = {d.get("modId"): d.get("versionRange") for d in dependencies if d.get("type") == "required"}
-    if required.get("minecraft") != f"[{MINECRAFT}]":
-        fail(f"the jar is for Minecraft {required.get('minecraft')!r}, expected '[{MINECRAFT}]'")
-    if "neoforge" not in required:
-        fail("the jar doesn't require NeoForge")
-    return [d for d in dependencies if d.get("modId") not in PLATFORM]
 
 
 def relations(dependencies, projects=None):
@@ -157,11 +81,8 @@ def relations(dependencies, projects=None):
 
 
 def build_metadata(release, version, dependencies, projects=None):
-    changelog = (release.get("body") or "").strip()
-    if not changelog:
-        fail(f"the GitHub release v{version} has no notes, and CurseForge asks for a changelog")
     metadata = {
-        "changelog": changelog,
+        "changelog": release_notes(release, version),
         "changelogType": "markdown",
         "displayName": f"{MOD_NAME} {version}",
         "gameVersionNames": GAME_VERSION_NAMES,
@@ -187,17 +108,6 @@ def encode_multipart(metadata, name, jar, boundary):
     ])
 
 
-class NoRedirect(HTTPRedirectHandler):
-    """A redirect would carry the token to another address, so it counts as a failure."""
-
-    def redirect_request(self, *args, **kwargs):
-        return None
-
-
-def default_fetch(request, timeout):
-    return build_opener(NoRedirect).open(request, timeout=timeout)
-
-
 def check_game_versions(token, fetch=default_fetch):
     """Read-only call before the upload: the token works and CurseForge knows every version name."""
     request = Request(f"{SITE}/api/game/versions", headers={"X-Api-Token": token, "User-Agent": USER_AGENT})
@@ -220,14 +130,16 @@ def upload(project, metadata, name, jar, token, fetch=default_fetch):
                       data=encode_multipart(metadata, name, jar, boundary),
                       headers={"X-Api-Token": token, "User-Agent": USER_AGENT,
                                "Content-Type": f"multipart/form-data; boundary={boundary}"})
-    unknown = ("It is unknown whether CurseForge kept the file. Look at the project's Files page before "
-               "running this again; it is not retried.")
+    unknown = ("It is unknown whether CurseForge kept the file. It is not retried, and this "
+               "version won't be sent again until someone looks at the project's Files page and records what is there "
+               "(docs/publishing-setup.md).")
     try:
         with fetch(request, timeout=300) as response:
             status, body = response.status, response.read()
     except HTTPError as error:
-        if 400 <= error.code <= 499:
-            fail(f"CurseForge refused the upload (HTTP {error.code}): {describe_error(error)}")
+        if error.code in REFUSED:
+            reason = printable(error.read(500).decode("utf-8", "replace")) or "no reason given"
+            raise Refused(f"::error::CurseForge refused the upload (HTTP {error.code}): {reason}")
         fail(f"CurseForge answered the upload with HTTP {error.code}. {unknown}")
     except (URLError, OSError) as error:
         fail(f"no answer to the upload ({type(error).__name__}). {unknown}")
@@ -238,12 +150,6 @@ def upload(project, metadata, name, jar, token, fetch=default_fetch):
     if status != 200 or type(file_id) is not int or file_id <= 0:
         fail(f"CurseForge's answer (HTTP {status}) has no file id. {unknown}")
     return file_id
-
-
-def describe_error(error):
-    """One printable line of CurseForge's answer, so it can't start a workflow command."""
-    text = error.read(500).decode("utf-8", "replace")
-    return " ".join("".join(c if c.isprintable() else " " for c in text).split()) or "no reason given"
 
 
 def summary(settings, version, jar, metadata):
@@ -261,13 +167,7 @@ def summary(settings, version, jar, metadata):
     ])
 
 
-def write_env_file(variable, text):
-    if os.environ.get(variable):
-        with open(os.environ[variable], "a", encoding="utf-8") as out:
-            out.write(text + "\n")
-
-
-def main(argv, environ=os.environ, settings_file=DEFAULT_SETTINGS_FILE, fetch=default_fetch):
+def main(argv, environ=os.environ, settings_file=SETTINGS_FILE, fetch=default_fetch):
     if len(argv) != 3 or argv[0] not in ("plan", "send"):
         raise SystemExit(__doc__)
     command, release_file, directory = argv
@@ -286,15 +186,24 @@ def main(argv, environ=os.environ, settings_file=DEFAULT_SETTINGS_FILE, fetch=de
         write_env_file("GITHUB_STEP_SUMMARY", text)
         write_env_file("GITHUB_OUTPUT", f"sha256={sha256}\nenabled={str(settings['enabled']).lower()}")
         return
-    if not settings["enabled"]:
-        fail("CurseForge publishing is disabled in distribution.properties. Nothing was sent.")
-    if environ.get("APPROVED_SHA256") != sha256:
-        fail("the jar isn't the one checked before approval. Nothing was sent.")
-    token = environ.get("CURSEFORGE_TOKEN")
-    if not token:
-        fail("the curseforge environment has no CURSEFORGE_TOKEN secret. Nothing was sent.")
-    check_game_versions(token, fetch)
-    file_id = upload(settings["project"], metadata, f"{MOD_ID}-{version}.jar", jar, token, fetch)
+    outcome = "not-sent"
+    try:
+        if not settings["enabled"]:
+            fail("CurseForge publishing is disabled in distribution.properties. Nothing was sent.")
+        if environ.get("APPROVED_SHA256") != sha256:
+            fail("the jar isn't the one checked before approval. Nothing was sent.")
+        token = environ.get("CURSEFORGE_TOKEN")
+        if not token:
+            fail("the curseforge environment has no CURSEFORGE_TOKEN secret. Nothing was sent.")
+        check_game_versions(token, fetch)
+        outcome = "unknown"
+        file_id = upload(settings["project"], metadata, f"{MOD_ID}-{version}.jar", jar, token, fetch)
+        outcome = f"sent\nfile_id={file_id}"
+    except Refused:
+        outcome = "not-sent"
+        raise
+    finally:
+        write_env_file("GITHUB_OUTPUT", f"outcome={outcome}")
     text = (f"### {MOD_NAME} {version}: CurseForge received the file as {file_id}\n\n"
             "It is not public yet. CurseForge's moderators review it, then someone releases it on CurseForge. "
             "The upload API can't read the file back, so download it from CurseForge and compare its sha256 "

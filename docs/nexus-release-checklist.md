@@ -1,8 +1,9 @@
 # Nexus Mods release checklist
 
-Nexus Mods is done by hand, on its website, by the account's owner. Nothing in this repository uploads
-there. Nexus announced an official [upload API in open beta][nexus-api] in March 2026 for updating existing
-mods; it isn't used here, and using it would be a separate decision.
+The page itself is made and changed by hand, on Nexus's website, by the account's owner. New versions can be
+sent by `.github/workflows/nexus-publish.yml`, which uses Nexus's official [upload API][nexus-api]. It is off
+(`nexus_publishing=disabled`) until the steps in [publishing-setup.md](publishing-setup.md) are done. Until
+then, and whenever it isn't used, follow this list.
 
 Rules last read on December 23, 2026. Read the two linked pages again before the first upload, because new
 AI rules apply in full from January 2, 2027.
@@ -64,6 +65,9 @@ Nexus requires disclosure and allows AI-made mods when the tag is right. Its [AI
 - [x] Add the page's link to the README in a pull request.
 
 ## Each later release
+
+The workflow sends the zip, name, description, category, changelog and required mods. It never archives the
+previous file. By hand:
 
 - [ ] Repeat "Get the exact file" and "Publish and check".
 - [ ] Add the upload to "Published so far" in a pull request.

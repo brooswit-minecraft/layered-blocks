@@ -118,11 +118,15 @@ hand.
 
 Layered Blocks is also on [Nexus Mods](https://www.nexusmods.com/minecraft/mods/1624).
 
-GitHub releases are the original; other sites only get the same jar. CurseForge publishing is prepared but
-off (`curseforge_publishing=disabled` in `distribution.properties`), and it never starts by itself: see
-[docs/curseforge-publishing.md](docs/curseforge-publishing.md). Nexus Mods is done by hand with
-[docs/nexus-release-checklist.md](docs/nexus-release-checklist.md). Each new GitHub release also carries a
-`.sha512` file for its jar.
+GitHub releases are the original; other sites only get the same jar. After a release, one workflow for each
+site can send it there once a reviewer approves. Both are off (`curseforge_publishing=disabled` and
+`nexus_publishing=disabled` in `distribution.properties`):
+
+- [docs/publishing-setup.md](docs/publishing-setup.md): how they work, the settings they need, and retries
+- [docs/curseforge-publishing.md](docs/curseforge-publishing.md): what CurseForge is told
+- [docs/nexus-release-checklist.md](docs/nexus-release-checklist.md): the Nexus page, and uploads by hand
+
+Each new GitHub release also carries a `.sha512` file for its jar.
 
 ### Modrinth (retired)
 
