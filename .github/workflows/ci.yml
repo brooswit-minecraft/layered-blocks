@@ -73,7 +73,7 @@ jobs:
 
   # MINECRAFT-499 / Wroosbit gap 1 (John's 18:58 direction): reuses Dynamic Vehicles'
   # tools/client-smoke/acceptance.py pattern -- a real disposable server + real disposable client
-  # (headless via Xvfb), proving the client actually classloads Layered Slopes and that
+  # (headless via Xvfb), proving the client actually classloads Layered Blocks and that
   # ClientEvents' grass-tint color handler fires a real biome color at render time, not just that
   # the server compiles/boots.
   client-acceptance:
