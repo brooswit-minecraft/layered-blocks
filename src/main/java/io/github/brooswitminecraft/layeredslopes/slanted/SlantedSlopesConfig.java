@@ -74,6 +74,20 @@ import io.github.brooswitminecraft.layeredslopes.LayeredSlopesMod;
  * the exact server/client mismatch {@link #ENABLE_SLANTED_SLOPES}'s own doc already explains the
  * cost of getting wrong for the on/off switch itself. {@link #cachedCollisionGridSize} is kept
  * current by the SAME lifecycle events (not a separate set), for the same reasons.
+ *
+ * <p>Layered Block Slopes add-on hook: {@link #ENABLE_SLANTED_SLOPES} is now the LEGACY switch.
+ * It is kept exactly as it was (same key, same default, same file, never written by this mod), so
+ * a pack that explicitly set it to {@code true} keeps slopes after updating, with or without the
+ * add-on. {@link #isEnabled} additionally turns slopes on when the attached logical server has an
+ * add-on activation registered through {@link LayeredBlockSlopes} -- no new key is added to this
+ * file for that. The load/reload/unload handlers run through {@link
+ * SlopesActivationState#tracking} so a change to the effective state also rebuilds client chunk
+ * meshes. So in an existing world whose file says {@code false} (the default it was written
+ * with), installing the add-on on the server turns slopes on and removing it turns them off
+ * again, with the file untouched either way. Clients learn the server's activation over an
+ * optional channel; an older Layered Blocks client without that channel still gets this key
+ * through SERVER-config sync, so it is only refused where the activation alone turns slopes on
+ * (see {@link SlopesActivationEvents}).
  */
 public final class SlantedSlopesConfig {
     public static final ModConfigSpec SPEC;
@@ -90,7 +104,9 @@ public final class SlantedSlopesConfig {
                         + "shared corner heights with its touching eligible neighbors of the same registered "
                         + "block and anchor, rendering and colliding as a slope instead of a flat per-layer-count "
                         + "box. No new blocks, items, or IDs are added either way; this only changes the shape "
-                        + "and appearance of blocks that already exist. Off by default.")
+                        + "and appearance of blocks that already exist. Off by default. Installing the Layered Block "
+                        + "Slopes add-on on the server also turns slopes on while it is installed, without "
+                        + "changing this value; set this to true to keep slopes on without the add-on.")
                 .define("enableSlantedSlopes", false);
         COLLISION_GRID_SIZE = builder
                 .comment("The resolution (boxes per axis) SlantedRampShapes decomposes a slanted cell's "
@@ -130,12 +146,24 @@ public final class SlantedSlopesConfig {
     private SlantedSlopesConfig() {}
 
     /**
-     * Whether in-place slanted reshaping is currently enabled. Safe to call from either side, at
-     * any point in this config's lifecycle, from any thread -- a plain volatile-field read that
-     * can never throw and never races a live config object, because it never touches one; see
-     * this class's own doc for how {@link #cachedEnabled} stays current instead.
+     * Whether in-place slanted reshaping is currently in effect: this config's legacy {@link
+     * #ENABLE_SLANTED_SLOPES} key OR a Layered Block Slopes activation on the attached logical
+     * server (see {@link LayeredBlockSlopes} and {@link SlopesActivationState} for the truth table
+     * and how the client follows the server). Safe to call from either side, at any point in this
+     * config's lifecycle, from any thread -- two volatile-field reads that can never throw and
+     * never race a live config object, because they never touch one; see this class's own doc for
+     * how {@link #cachedEnabled} stays current instead.
      */
     public static boolean isEnabled() {
+        return SlopesActivationState.INSTANCE.isEnabled();
+    }
+
+    /**
+     * The legacy {@code enableSlantedSlopes} key alone, as last loaded/synced (see {@link
+     * #cachedEnabled}). {@code true} only when a pack explicitly opted in; Layered Blocks never
+     * writes this key itself.
+     */
+    public static boolean legacyEnabled() {
         return cachedEnabled;
     }
 
@@ -151,7 +179,7 @@ public final class SlantedSlopesConfig {
     /** Registered on the mod event bus by {@link LayeredSlopesMod}; fires once per config, on first load. */
     public static void onLoad(ModConfigEvent.Loading event) {
         if (isThisConfig(event.getConfig())) {
-            refreshFromLiveSpec();
+            SlopesActivationState.INSTANCE.tracking(SlantedSlopesConfig::refreshFromLiveSpec);
         }
     }
 
@@ -162,15 +190,17 @@ public final class SlantedSlopesConfig {
      */
     public static void onReload(ModConfigEvent.Reloading event) {
         if (isThisConfig(event.getConfig())) {
-            refreshFromLiveSpec();
+            SlopesActivationState.INSTANCE.tracking(SlantedSlopesConfig::refreshFromLiveSpec);
         }
     }
 
     /** Registered on the mod event bus by {@link LayeredSlopesMod}; fires on unload/disconnect teardown. */
     public static void onUnload(ModConfigEvent.Unloading event) {
         if (isThisConfig(event.getConfig())) {
-            cachedEnabled = false;
-            cachedCollisionGridSize = DEFAULT_COLLISION_GRID_SIZE;
+            SlopesActivationState.INSTANCE.tracking(() -> {
+                cachedEnabled = false;
+                cachedCollisionGridSize = DEFAULT_COLLISION_GRID_SIZE;
+            });
         }
     }
 
