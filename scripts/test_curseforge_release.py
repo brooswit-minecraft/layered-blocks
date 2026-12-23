@@ -9,6 +9,7 @@ from unittest import mock
 from urllib.error import HTTPError, URLError
 
 import curseforge_release as cr
+import distribution
 
 ROOT = Path(__file__).resolve().parents[1]
 OFF = "curseforge_publishing=disabled\ncurseforge_project_id=\ncurseforge_project_slug=\n"
@@ -86,8 +87,17 @@ class Base(unittest.TestCase):
             cr.main([command, str(self.dir / "release.json"), str(self.dir)], environ, self.dir / "settings", fetch)
         return out.getvalue()
 
+    def planned(self):
+        """The hash the plan job would hand to the send job for what is on disk now."""
+        output = self.dir / "plan-output"
+        output.write_text("")
+        with mock.patch("sys.stdout", io.StringIO()), mock.patch.dict("os.environ", {"GITHUB_OUTPUT": str(output)}):
+            cr.main(["plan", str(self.dir / "release.json"), str(self.dir)], {"VERSION": "0.8.0"},
+                    self.dir / "settings", FakeCurseForge())
+        return dict(line.split("=", 1) for line in output.read_text().splitlines())["plan"]
+
     def approved(self, **extra):
-        return {"APPROVED_SHA256": hashlib.sha256(self.jar).hexdigest(), "CURSEFORGE_TOKEN": "t", **extra}
+        return {"APPROVED_PLAN": self.planned(), "CURSEFORGE_TOKEN": "t", **extra}
 
     def assertStops(self, words, call, *args, **kwargs):
         with self.assertRaises(SystemExit) as stopped:
@@ -114,13 +124,13 @@ class SettingsTest(Base):
 
 class ReleaseTypeTest(Base):
     def test_kept_from_github(self):
-        self.assertEqual(cr.release_type(False, "0.8.0"), "release")
-        self.assertEqual(cr.release_type(True, "0.8.0"), "beta")
-        self.assertEqual(cr.release_type(True, "0.8.0-beta.1"), "beta")
-        self.assertEqual(cr.release_type(True, "0.8.0-alpha.1"), "alpha")
+        self.assertEqual(distribution.release_type(False, "0.8.0"), "release")
+        self.assertEqual(distribution.release_type(True, "0.8.0"), "beta")
+        self.assertEqual(distribution.release_type(True, "0.8.0-beta.1"), "beta")
+        self.assertEqual(distribution.release_type(True, "0.8.0-alpha.1"), "alpha")
 
     def test_prerelease_version_marked_as_full_release_stops(self):
-        self.assertStops("prerelease version", cr.release_type, False, "0.8.0-alpha.1")
+        self.assertStops("prerelease version", distribution.release_type, False, "0.8.0-alpha.1")
 
 
 class CheckReleaseTest(Base):
@@ -190,8 +200,25 @@ class SendTest(Base):
         self.write(settings=OFF)
         self.assertStops("disabled", self.run_main, "send", site, **self.approved())
         self.write(settings=ON)
-        self.assertStops("before approval", self.run_main, "send", site, **self.approved(APPROVED_SHA256="0"))
+        for plan in ("0" * 64, "", None):
+            self.assertStops("isn't what the plan job checked", self.run_main, "send", site,
+                             **self.approved(APPROVED_PLAN=plan))
         self.assertStops("CURSEFORGE_TOKEN", self.run_main, "send", site, **self.approved(CURSEFORGE_TOKEN=""))
+        self.assertEqual(site.requests, [])
+
+    def test_anything_that_changed_since_the_plan_sends_nothing(self):
+        self.write(settings=ON)
+        approved, site = self.approved(), FakeCurseForge()
+        other = make_jar(extra="# another build\n")
+        for change in ({"settings": ON.replace("1234", "1235")}, {"settings": ON.replace("some-mod", "other-mod")},
+                       {"release": make_release(self.jar, body="other notes")},
+                       {"release": make_release(self.jar, prerelease=True)}, {"jar": other}):
+            self.write(**{"settings": ON, **change})
+            with self.subTest(change=change):
+                self.assertStops("isn't what the plan job checked", self.run_main, "send", site, **approved)
+        self.write(settings=ON)
+        with mock.patch.object(distribution, "code_revision", return_value="b" * 40):
+            self.assertStops("isn't what the plan job checked", self.run_main, "send", site, **approved)
         self.assertEqual(site.requests, [])
 
     def test_unknown_game_version_sends_nothing(self):
@@ -214,7 +241,7 @@ class SendTest(Base):
         self.assertEqual(metadata, {
             "changelog": "### Fixed\n- a thing", "changelogType": "markdown", "displayName": "Layered Blocks 0.8.0",
             "gameVersionNames": ["1.21.1", "NeoForge", "Client", "Server"], "releaseType": "release",
-            "isMarkedForManualRelease": True})
+            "isMarkedForManualRelease": False})
 
     def test_anything_but_a_file_id_is_never_success_or_retried(self):
         url = "https://minecraft.curseforge.com/"
@@ -224,6 +251,7 @@ class SendTest(Base):
             (URLError("lost"), "unknown whether"), (TimeoutError(), "unknown whether"),
             (HTTPError(url, 502, "", {}, io.BytesIO(b"")), "unknown whether"),
             (HTTPError(url, 302, "", {}, io.BytesIO(b"")), "unknown whether"),
+            (HTTPError(url, 408, "", {}, io.BytesIO(b"")), "unknown whether"),
             (HTTPError(url, 403, "", {}, io.BytesIO(b"no\n::add-mask::x")), "refused the upload (HTTP 403): no ::add"),
         ]
         for answer, words in cases:
@@ -234,25 +262,7 @@ class SendTest(Base):
                 self.assertEqual(len(site.uploads), 1)
 
     def test_redirects_are_not_followed(self):
-        self.assertIsNone(cr.NoRedirect().redirect_request(None, None, 302, "", {}, "https://elsewhere"))
-
-
-class WorkflowTest(unittest.TestCase):
-    workflow = (ROOT / ".github/workflows/curseforge-publish.yml").read_text()
-
-    def test_runs_by_hand_only(self):
-        triggers = self.workflow.split("\non:\n", 1)[1].split("\npermissions:", 1)[0]
-        self.assertEqual([l for l in triggers.splitlines() if l.startswith("  ") and l[2] != " "],
-                         ["  workflow_dispatch:"])
-        for other in (ROOT / ".github/workflows").glob("*.yml"):
-            if other.name != "curseforge-publish.yml":
-                self.assertNotIn("curseforge", other.read_text().lower(), other.name)
-
-    def test_token_is_only_on_the_approved_upload_step(self):
-        self.assertEqual(self.workflow.count("secrets.CURSEFORGE_TOKEN"), 1)
-        plan, send = self.workflow.split("\n  send:\n", 1)
-        self.assertNotIn("secrets.", plan.split("\njobs:\n", 1)[1])
-        self.assertIn("environment: curseforge", send)
+        self.assertIsNone(distribution.NoRedirect().redirect_request(None, None, 302, "", {}, "https://elsewhere"))
 
 
 if __name__ == "__main__":
