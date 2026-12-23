@@ -1,32 +1,18 @@
-# Publishes one Layered Blocks GitHub release to Modrinth.
+# RETIRED: Layered Blocks is not distributed on Modrinth. While distribution.properties says
+# modrinth_publishing=disabled, every run stops in its first job, which has no token, even if
+# MODRINTH_TOKEN and MODRINTH_PROJECT_ID exist. No release and no other workflow starts this one.
 #
-# Called by release.yml right after it publishes a new GitHub release, and runnable by hand
-# (workflow_dispatch) to publish a release that already exists on GitHub, e.g. v0.8.0 once the
-# Modrinth project is set up. Either way the file sent to Modrinth is the GitHub release asset
-# itself, downloaded here, so both sites ship the same bytes.
-#
-# Needs the repository secret MODRINTH_TOKEN and variable MODRINTH_PROJECT_ID (see README,
-# "Modrinth"). release.yml passes only that one secret, by name. The token is set only on the
-# steps that call Modrinth, never on checkout, downloads or tool setup. Until both exist, the automatic path only warns and the GitHub release stands on
-# its own, exactly as before; a manual run fails instead, since publishing was what it was asked
-# to do.
+# If Modrinth is ever approved again, it publishes one existing GitHub release by hand. The file sent
+# is the GitHub release asset itself, downloaded here, so both sites ship the same bytes. It needs the
+# repository secret MODRINTH_TOKEN and variable MODRINTH_PROJECT_ID. The token is set only on the
+# steps that call Modrinth, never on checkout, downloads or tool setup.
 #
 # Before it edits anything, the run checks that MODRINTH_PROJECT_ID really is the layered-blocks
 # project. Never overwrites: if Modrinth already has the version number, it must be this exact file with
 # the same metadata (then this run only re-verifies it), otherwise the run fails.
-name: Modrinth publish
+name: Modrinth publish (retired)
 
 on:
-  workflow_call:
-    inputs:
-      version:
-        description: Released version, without the leading v
-        required: true
-        type: string
-    secrets:
-      MODRINTH_TOKEN:
-        description: Modrinth token with Read/Write projects and Create/Read/Write versions
-        required: false
   workflow_dispatch:
     inputs:
       version:
@@ -47,7 +33,20 @@ env:
   RINTH: github:brooswit-minecraft/rinth#3f7742d33f26c7beaa25ba7b4e8f05b71cb7c97a
 
 jobs:
+  allowed:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Stop while Modrinth publishing is disabled
+        run: python3 scripts/modrinth_publishing.py
+      - name: Stop outside main
+        if: github.ref != 'refs/heads/main'
+        run: |
+          echo "::error::Nothing was sent to Modrinth. Run this on main."
+          exit 1
+
   publish:
+    needs: allowed
     runs-on: ubuntu-latest
     env:
       VERSION: ${{ inputs.version }}
@@ -58,7 +57,6 @@ jobs:
       - name: Check Modrinth configuration
         id: config
         env:
-          MANUAL: ${{ github.event_name == 'workflow_dispatch' }}
           # Only whether the secret is set; the token itself stays out of this step.
           HAS_TOKEN: ${{ secrets.MODRINTH_TOKEN != '' }}
         run: |
@@ -72,15 +70,10 @@ jobs:
           if [ ${#missing[@]} -gt 0 ]; then
             message="Modrinth publishing is not set up yet (missing ${missing[*]}); v$VERSION is on GitHub only."
             echo "Modrinth: $message" >> "$GITHUB_STEP_SUMMARY"
-            if [ "$MANUAL" = true ]; then
-              echo "::error::$message"
-              exit 1
-            fi
-            echo "::warning::$message"
-            echo "ready=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "ready=true" >> "$GITHUB_OUTPUT"
+            echo "::error::$message"
+            exit 1
           fi
+          echo "ready=true" >> "$GITHUB_OUTPUT"
 
       - name: Download the GitHub release jar and notes
         if: steps.config.outputs.ready == 'true'

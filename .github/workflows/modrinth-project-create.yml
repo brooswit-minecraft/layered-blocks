@@ -1,3 +1,7 @@
+# RETIRED: Layered Blocks is not distributed on Modrinth. While distribution.properties says
+# modrinth_publishing=disabled, the live create stops before the step that has the token. Only the
+# dry run, which writes nothing, still works.
+#
 # Creates the Layered Blocks Modrinth project as a DRAFT, once. Adapted from Dynamic Atmosphere's
 # modrinth-draft-create.yml.
 #
@@ -9,7 +13,7 @@
 # `rinth project create` makes a draft with no versions and never submits it for review. This
 # workflow adds no submit step. After a live create, record the printed project id as the
 # repository variable MODRINTH_PROJECT_ID (this workflow can't set variables).
-name: Modrinth project create
+name: Modrinth project create (retired)
 
 on:
   workflow_dispatch:
@@ -45,6 +49,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
+      - name: Stop a live create while Modrinth publishing is disabled
+        if: inputs.confirm != ''
+        run: python3 scripts/modrinth_publishing.py
 
       - uses: oven-sh/setup-bun@v2
 

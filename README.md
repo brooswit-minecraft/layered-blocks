@@ -114,38 +114,19 @@ Every PR that touches `src/` must add exactly one fragment under
 fragments tags a GitHub release automatically; nothing is committed back by
 hand.
 
-### Modrinth
+### CurseForge and Nexus Mods
 
-After each new GitHub release, `release.yml` calls
-`.github/workflows/modrinth-publish.yml`, which sends the GitHub release jar
-itself to Modrinth (NeoForge, 1.21.1, release channel), updates the listing
-from `modrinth/`, and checks the result with an authenticated read-back by
-the jar's sha512. A version already on Modrinth is never overwritten: the
-same file is re-verified, a different one fails the run. Until the
-repository has both settings below, it only warns and the GitHub release
-stands on its own.
+GitHub releases are the original; other sites only get the same jar. CurseForge publishing is prepared but
+off (`curseforge_publishing=disabled` in `distribution.properties`), and it never starts by itself: see
+[docs/curseforge-publishing.md](docs/curseforge-publishing.md). Nexus Mods is done by hand with
+[docs/nexus-release-checklist.md](docs/nexus-release-checklist.md). Each new GitHub release also carries a
+`.sha512` file for its jar.
 
-- Secret `MODRINTH_TOKEN`: a Modrinth personal access token with the
-  Create projects, Read projects, Write projects, Create versions, Read
-  versions and Write versions scopes. Reading is needed because a draft
-  project isn't public.
-- Variable `MODRINTH_PROJECT_ID`: the Modrinth project id.
-- `modrinth/body.md` and `modrinth/short-description.txt`: the listing text.
-- `modrinth/project.json`: each version's environment, and whether CI submits
-  a draft project for review (`submit_for_review`, off).
+### Modrinth (retired)
 
-One-time setup:
-
-1. Add the `MODRINTH_TOKEN` secret.
-2. Run the **Modrinth project create** workflow with `confirm` blank. It
-   checks that the slug `layered-blocks` is free and prints the payload.
-3. Run it again with `confirm` set to `CREATE-LAYERED-BLOCKS-PROJECT`. It
-   creates a draft project and prints its id.
-4. Set that id as the `MODRINTH_PROJECT_ID` variable.
-5. Run the **Modrinth publish** workflow with version `0.8.0` to publish the
-   current release. Later releases publish automatically.
-6. Submit the project for review on Modrinth. Approval is up to Modrinth's
-   moderators.
+Layered Blocks is not distributed on Modrinth. Releases never publish there, and need no Modrinth token or
+project ID. The old manual workflows remain for reference only and refuse to write anything while
+`distribution.properties` says `modrinth_publishing=disabled`. Don't set them up.
 
 ## Historical prototype notes: Slanted Layered Slopes Gradle prototype (MINECRAFT-621)
 
