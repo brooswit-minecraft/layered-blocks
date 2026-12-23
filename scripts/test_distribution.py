@@ -133,9 +133,97 @@ class FindTest(unittest.TestCase):
             return dict(line.split("=", 1) for line in (Path(folder) / "output").read_text().splitlines())
 
     def test_outputs(self):
-        self.assertEqual(self.find(release_run(), [release()]), {"version": "0.8.0", "send": "true", "newest": "true"})
+        self.assertEqual(self.find(release_run(), [release()]), {"version": "0.8.0", "send": "true"})
         self.assertEqual(self.find(release_run(head_sha="b" * 40), [release()]),
-                         {"version": "", "send": "false", "newest": "false"})
+                         {"version": "", "send": "false"})
+
+    def test_newest_is_read_from_github_at_that_moment(self):
+        for releases, newest in (([release("0.8.0")], "true"), ([release("0.9.0"), release("0.8.0")], "false")):
+            with tempfile.TemporaryDirectory() as folder, mock.patch("sys.stdout", io.StringIO()), \
+                    mock.patch.dict("os.environ", {"GITHUB_OUTPUT": f"{folder}/output"}):
+                d.main(["newest"], {"VERSION": "0.8.0", "GITHUB_REPOSITORY": REPO, "GH_TOKEN": "t"},
+                       lambda request, timeout: io.BytesIO(json.dumps(releases).encode()))
+                self.assertEqual((Path(folder) / "output").read_text(), f"newest={newest}\n")
+
+
+class CurrentTest(unittest.TestCase):
+    """The look at main just before a credential is used."""
+    settings = {"curseforge": "curseforge_publishing=enabled\ncurseforge_project_id=1234\ncurseforge_project_slug=x\n",
+                "nexus": "nexus_publishing=enabled\nnexus_mod_id=1624\nnexus_file_id=77\n"}
+
+    def setUp(self):
+        self.folders = {}
+        for name in ("ours", "main"):
+            folder = tempfile.TemporaryDirectory()
+            self.addCleanup(folder.cleanup)
+            self.folders[name] = Path(folder.name)
+            for path in {*d.SHARED_CODE, *d.SITE_CODE["curseforge"], *d.SITE_CODE["nexus"]}:
+                (Path(folder.name) / path).parent.mkdir(parents=True, exist_ok=True)
+                (Path(folder.name) / path).write_bytes((ROOT / path).read_bytes())
+            (Path(folder.name) / "distribution.properties").write_text("".join(self.settings.values()))
+
+    def check(self, site):
+        d.current(site, self.folders["main"], self.folders["ours"])
+
+    def change(self, path, old, new):
+        file = self.folders["main"] / path
+        text = file.read_text()
+        self.assertIn(old, text)
+        file.write_text(text.replace(old, new, 1))
+
+    def test_an_unchanged_main_passes(self):
+        for site in self.settings:
+            self.check(site)
+
+    def test_switched_off_or_another_destination_stops_only_that_site(self):
+        for site, other, changes in (
+                ("nexus", "curseforge", (("nexus_publishing=enabled", "nexus_publishing=disabled"),
+                                         ("nexus_publishing=enabled", "nexus_publishing="),
+                                         ("nexus_publishing=enabled\n", ""), ("nexus_mod_id=1624", "nexus_mod_id=1"),
+                                         ("nexus_file_id=77", "nexus_file_id=78"))),
+                ("curseforge", "nexus", (("curseforge_publishing=enabled", "curseforge_publishing=disabled"),
+                                         ("project_id=1234", "project_id=1235"), ("slug=x", "slug=y")))):
+            for old, new in changes:
+                with self.subTest(site=site, new=new):
+                    before = (self.folders["main"] / "distribution.properties").read_text()
+                    self.change("distribution.properties", old, new)
+                    with self.assertRaises(SystemExit):
+                        self.check(site)
+                    self.check(other)
+                    (self.folders["main"] / "distribution.properties").write_text(before)
+
+    def test_switched_off_stops_even_if_this_run_started_that_way(self):
+        text = "".join(self.settings.values()).replace("enabled", "disabled")
+        for folder in self.folders.values():
+            (folder / "distribution.properties").write_text(text)
+        for site in self.settings:
+            self.assertRaises(SystemExit, self.check, site)
+
+    def test_any_change_to_the_publishing_code_stops(self):
+        for site in self.settings:
+            for path in (*d.SHARED_CODE, *d.SITE_CODE[site]):
+                with self.subTest(site=site, path=path):
+                    file = self.folders["main"] / path
+                    before = file.read_bytes()
+                    file.write_bytes(before + b"\n")
+                    self.assertRaisesRegex(SystemExit, "publishing code", self.check, site)
+                    file.unlink()
+                    self.assertRaisesRegex(SystemExit, "can't be read", self.check, site)
+                    file.write_bytes(before)
+
+    def test_a_main_that_can_t_be_read_stops(self):
+        with self.assertRaisesRegex(SystemExit, "can't be read"):
+            d.current("nexus", self.folders["main"] / "missing", self.folders["ours"])
+
+    def test_every_script_a_send_job_runs_is_compared(self):
+        for site in self.settings:
+            text = (ROOT / d.SITE_CODE[site][0]).read_text()
+            used = set(re.findall(r"scripts/\w+\.(?:py|sh)", text))
+            self.assertTrue(used <= {*d.SHARED_CODE, *d.SITE_CODE[site]}, used)
+            for script in used:
+                for module in re.findall(r"^(?:from|import) (\w+)", (ROOT / script).read_text(), re.M):
+                    if (ROOT / f"scripts/{module}.py").exists():
+                        self.assertIn(f"scripts/{module}.py", d.SHARED_CODE)
 
 
 class WorkflowTest(unittest.TestCase):
@@ -155,7 +243,7 @@ class WorkflowTest(unittest.TestCase):
             self.assertIn("    workflows: [Release]\n    types: [completed]\n    branches: [main]\n", triggers)
         self.assertTrue((WORKFLOWS / "release.yml").read_text().startswith("name: Release\n"))
 
-    def test_the_credential_is_only_in_the_approved_job(self):
+    def test_the_credential_is_only_in_the_send_job(self):
         for name, (environment, secret, uses) in self.senders.items():
             jobs = self.jobs(name)
             for job, text in jobs.items():
@@ -186,16 +274,17 @@ class WorkflowTest(unittest.TestCase):
             "curseforge-publish.yml": {"plan": {"contents: read", "deployments: read"},
                                        "send": {"contents: read", "deployments: write"},
                                        "settle": {"contents: read", "deployments: write"}},
-            "nexus-publish.yml": {"plan": {"contents: read"}, "send": {"contents: read"}}}
+            "nexus-publish.yml": {"plan": {"contents: read"}, "send": {"contents: read", "deployments: write"},
+                                  "settle": {"contents: read", "deployments: write"}}}
         for name, jobs in expected.items():
             self.assertIn("\npermissions: {}\n", (WORKFLOWS / name).read_text())
             found = {job: set(re.findall(r"^      (\w+: \w+)$", text.split("    permissions:\n", 1)[1]
                                          .split("\n    outputs:")[0].split("\n    steps:")[0]
-                                         .split("\n    concurrency:")[0], re.M))
+                                         .split("\n    concurrency:")[0].split("\n    #")[0], re.M))
                      for job, text in self.jobs(name).items()}
             self.assertEqual(found, jobs, name)
 
-    def test_every_action_is_pinned_and_code_comes_from_main(self):
+    def test_every_action_is_pinned_and_every_job_runs_one_commit(self):
         for name in self.senders:
             text = (WORKFLOWS / name).read_text()
             used = re.findall(r"uses: (\S+)", text)
@@ -203,8 +292,51 @@ class WorkflowTest(unittest.TestCase):
             for action in used:
                 self.assertRegex(action, r"^(actions/checkout|Nexus-Mods/upload-action)@[0-9a-f]{40}$")
             checkouts = text.count("uses: actions/checkout@")
-            self.assertEqual(text.count("          ref: main\n"), checkouts)
             self.assertEqual(text.count("persist-credentials: false"), checkouts)
+            # All code is the run's own commit. main as it is now is only looked at, in the send job.
+            self.assertEqual(text.count("          ref: ${{ github.workflow_sha }}\n"), checkouts - 1)
+            self.assertEqual(text.count("          ref: main\n          path: main-now\n"), 1)
+            self.assertEqual(text.count("main-now"), 2)
+
+    def test_main_is_looked_at_before_anything_is_recorded_or_the_credential_is_used(self):
+        for name, (site, secret, _) in self.senders.items():
+            steps = self.jobs(name)["send"].split("\n      - ")[1:]
+            [look] = [n for n, step in enumerate(steps) if f"distribution.py current {site} main-now" in step]
+            after = [n for n, step in enumerate(steps) if f"secrets.{secret}" in step or "upload_record.py" in step]
+            self.assertLess(look, min(after), name)
+            self.assertNotIn("if:", steps[look])
+            self.assertNotIn("continue-on-error", steps[look])
+
+    def test_the_whole_plan_is_handed_to_every_step_that_sends(self):
+        for name in self.senders:
+            text = self.jobs(name)
+            self.assertIn("      plan: ${{ steps.plan.outputs.plan }}\n", text["plan"])
+            for step in text["send"].split("\n      - ")[1:]:
+                if "_release.py" in step:
+                    self.assertIn("APPROVED_PLAN: ${{ needs.plan.outputs.plan }}", step)
+            self.assertNotIn("newest", text["plan"])
+
+    def test_nexus_sends_one_at_a_time_for_the_whole_page_and_drops_no_waiting_run(self):
+        jobs = self.jobs("nexus-publish.yml")
+        for job in ("send", "settle"):
+            self.assertIn("    concurrency:\n      group: layered-blocks-nexus\n      cancel-in-progress: false\n"
+                          "      queue: max\n", jobs[job])
+        jobs = self.jobs("curseforge-publish.yml")
+        for job in ("send", "settle"):
+            self.assertRegex(jobs[job], r"group: layered-blocks-curseforge-\$\{\{ \S+ \}\}\n"
+                                        r"      cancel-in-progress: false\n      queue: max\n")
+
+    def test_nexus_uploads_only_after_the_upload_is_on_record_and_always_records_the_end(self):
+        send = self.jobs("nexus-publish.yml")["send"]
+        order = ["upload_record.py nexus check", "distribution.py newest", "nexus_release.py prepare",
+                 "upload_record.py nexus resolve", "upload_record.py nexus start", "uses: Nexus-Mods/upload-action@",
+                 "nexus_release.py finish", "upload_record.py nexus finish"]
+        places = [send.index(words) for words in order]
+        self.assertEqual(places, sorted(places))
+        [upload] = [s for s in send.split("\n      - ") if "uses: Nexus-Mods" in s]
+        self.assertIn("if: steps.start.outputs.deployment != ''", upload)
+        [end] = [s for s in send.split("\n      - ") if "nexus finish" in s]
+        self.assertIn("if: always() && steps.start.outputs.deployment != ''", end)
 
     def test_a_person_s_text_never_becomes_shell(self):
         for name in self.senders:

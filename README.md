@@ -119,7 +119,7 @@ hand.
 Layered Blocks is also on [Nexus Mods](https://www.nexusmods.com/minecraft/mods/1624).
 
 GitHub releases are the original; other sites only get the same jar. After a release, one workflow for each
-site can send it there once a reviewer approves. Both are off (`curseforge_publishing=disabled` and
+site can send it there by itself. Both are off (`curseforge_publishing=disabled` and
 `nexus_publishing=disabled` in `distribution.properties`):
 
 - [docs/publishing-setup.md](docs/publishing-setup.md): how they work, the settings they need, and retries

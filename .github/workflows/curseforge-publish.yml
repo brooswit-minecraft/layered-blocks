@@ -5,8 +5,9 @@
 # Release run instead.) A pull request can't start it. If that run made no release, nothing happens.
 #
 # plan has no secret and never contacts CurseForge. send runs only while curseforge_publishing=enabled,
-# waits for the `curseforge` environment's reviewer, and is the only job that can read its token. Both
-# jobs run main's code as it is at that moment, so switching sending off also stops a run that waits.
+# in the `curseforge` environment, and is the only job that can read its token. Every job runs the commit
+# this run started from. send stops if anything differs from what plan checked, or if main has since been
+# switched off, points elsewhere or has other publishing code.
 #
 # CurseForge can't list a project's files, so each upload is recorded as a GitHub deployment. A sent
 # version is never sent again, and one with an unclear end waits for a person: see `found` below.
@@ -25,7 +26,7 @@ on:
         required: true
         type: string
       send:
-        description: Send it to CurseForge after approval. Leave off to only check the release.
+        description: Send it to CurseForge. Leave off to only check the release.
         type: boolean
         default: false
       found:
@@ -46,11 +47,12 @@ jobs:
     outputs:
       version: ${{ steps.find.outputs.version }}
       sha256: ${{ steps.plan.outputs.sha256 }}
+      plan: ${{ steps.plan.outputs.plan }}
       send: ${{ steps.find.outputs.send == 'true' && steps.plan.outputs.enabled == 'true' && steps.record.outputs.state == 'clear' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          ref: main
+          ref: ${{ github.workflow_sha }}
           fetch-depth: 0
           persist-credentials: false
 
@@ -81,7 +83,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.find.outputs.version }}
           SHA256: ${{ steps.plan.outputs.sha256 }}
-        run: python3 scripts/curseforge_record.py check
+        run: python3 scripts/upload_record.py curseforge check
 
       - name: Refuse to send by hand while CurseForge publishing is off
         if: inputs.send && steps.plan.outputs.enabled != 'true'
@@ -101,12 +103,13 @@ jobs:
     concurrency:
       group: layered-blocks-curseforge-${{ needs.plan.outputs.version }}
       cancel-in-progress: false
+      queue: max
     env:
       VERSION: ${{ needs.plan.outputs.version }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          ref: main
+          ref: ${{ github.workflow_sha }}
           persist-credentials: false
 
       - name: Download the GitHub release
@@ -114,19 +117,32 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: bash scripts/download_release.sh "$VERSION" release
 
+      # The code above is the commit the plan was checked with. This looks at main as it is now, only to
+      # read it: sending must still be on, to the same place, and the publishing code must be unchanged.
+      - name: Get main as it is now
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: main
+          path: main-now
+          persist-credentials: false
+
+      - name: Stop unless main still allows this
+        run: python3 scripts/distribution.py current curseforge main-now
+
       # Looks again for an earlier upload, then records this one before anything is sent.
       - name: Record that the upload starts
         id: start
         env:
           GH_TOKEN: ${{ github.token }}
           SHA256: ${{ needs.plan.outputs.sha256 }}
-        run: python3 scripts/curseforge_record.py start
+          PLAN: ${{ needs.plan.outputs.plan }}
+        run: python3 scripts/upload_record.py curseforge start
 
-      # Repeats every check, and stops if the jar isn't the one shown before approval.
+      # Repeats every check, and stops if the project, jar, metadata or code isn't what plan checked.
       - name: Send the jar to CurseForge
         id: send
         env:
-          APPROVED_SHA256: ${{ needs.plan.outputs.sha256 }}
+          APPROVED_PLAN: ${{ needs.plan.outputs.plan }}
           CURSEFORGE_TOKEN: ${{ secrets.CURSEFORGE_TOKEN }}
         run: python3 scripts/curseforge_release.py send release/release.json release
 
@@ -137,7 +153,7 @@ jobs:
           DEPLOYMENT: ${{ steps.start.outputs.deployment }}
           OUTCOME: ${{ steps.send.outputs.outcome }}
           FILE_ID: ${{ steps.send.outputs.file_id }}
-        run: python3 scripts/curseforge_record.py finish
+        run: python3 scripts/upload_record.py curseforge finish
 
   # Writes down what a person saw on CurseForge. Sends nothing and has no CurseForge token.
   settle:
@@ -146,10 +162,15 @@ jobs:
     permissions:
       contents: read
       deployments: write
+    # Waits for a send that is still running, so its upload isn't settled under it.
+    concurrency:
+      group: layered-blocks-curseforge-${{ inputs.version }}
+      cancel-in-progress: false
+      queue: max
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          ref: main
+          ref: ${{ github.workflow_sha }}
           persist-credentials: false
 
       - name: Record what is on CurseForge
@@ -161,4 +182,4 @@ jobs:
           bash scripts/download_release.sh "$VERSION" release
           SHA256=$(sha256sum "release/layeredslopes-$VERSION.jar" | cut -d' ' -f1)
           export SHA256
-          python3 scripts/curseforge_record.py settle
+          python3 scripts/upload_record.py curseforge settle

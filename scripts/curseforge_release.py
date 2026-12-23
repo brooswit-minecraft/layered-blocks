@@ -9,16 +9,17 @@ rebuilt: the file is the GitHub release asset, checked against GitHub's own dige
                                                 be sent. Never contacts CurseForge, needs no token.
   curseforge_release.py send RELEASE_JSON DIR   runs the same checks, then uploads once. Needs
                                                 curseforge_publishing=enabled, CURSEFORGE_TOKEN and
-                                                APPROVED_SHA256 (the hash the plan step printed).
+                                                APPROVED_PLAN (the hash the plan step wrote).
 
 RELEASE_JSON is GitHub's API record of the release; DIR holds its downloaded assets.
-Environment: VERSION, and for `send` also CURSEFORGE_TOKEN and APPROVED_SHA256.
+Environment: VERSION, and for `send` also CURSEFORGE_TOKEN and APPROVED_PLAN. The plan's hash covers the
+project, the jar, every word of the metadata and the commit of this code, so `send` can't differ from it.
 `send` writes the output `outcome`: sent (with file_id), not-sent, or unknown when CurseForge may have
-kept a file without saying so. curseforge_record.py turns that into the lasting record.
+kept a file without saying so. upload_record.py turns that into the lasting record.
 
 What the official API can't do, so this script can't either: list a project's files, name the
-project behind an ID, or return the hash of what it received. A person checks those on CurseForge,
-which is why every upload is held for a manual release there.
+project behind an ID, or return the hash of what it received. A person checks the first ones before
+switching this on, and can compare the public download afterwards.
 """
 import hashlib
 import json
@@ -30,9 +31,9 @@ from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.request import Request
 
-from distribution import (MINECRAFT, MOD_ID, MOD_NAME, SETTINGS_FILE, USER_AGENT, check_jar, check_release,
-                          default_fetch, fail, printable, read_properties, release_notes, release_type,
-                          write_env_file)
+from distribution import (MINECRAFT, MOD_ID, MOD_NAME, SETTINGS_FILE, SITE_SETTINGS, USER_AGENT, check_jar,
+                          check_release, check_seal, default_fetch, fail, printable, read_properties, release_notes,
+                          release_type, seal, write_env_file)
 
 SITE = "https://minecraft.curseforge.com"
 # CurseForge's names for the Minecraft version, the loader and the sides the mod runs on.
@@ -42,7 +43,6 @@ RELATION_TYPES = {"required": "requiredDependency", "optional": "optionalDepende
 # Mod id -> CurseForge project, for each mod this jar's neoforge.mods.toml names besides the platform.
 # Copy both values from the project's own page. Layered Blocks needs no other mod.
 CURSEFORGE_PROJECTS = {}
-SETTINGS = ("curseforge_publishing", "curseforge_project_id", "curseforge_project_slug")
 # Answers that mean CurseForge turned the request down. Any other failure may hide a kept file.
 REFUSED = {400, 401, 403, 404, 413, 415, 422, 429}
 
@@ -53,7 +53,7 @@ class Refused(SystemExit):
 
 def read_settings(text):
     """The checked-in CurseForge settings. Anything missing, doubled or half filled in fails."""
-    switch, project, slug = read_properties(text, SETTINGS)
+    switch, project, slug = read_properties(text, SITE_SETTINGS["curseforge"])
     if switch not in ("enabled", "disabled"):
         fail(f"curseforge_publishing must be enabled or disabled, not {switch!r}")
     if project and not re.fullmatch(r"[1-9][0-9]*", project):
@@ -87,8 +87,8 @@ def build_metadata(release, version, dependencies, projects=None):
         "displayName": f"{MOD_NAME} {version}",
         "gameVersionNames": GAME_VERSION_NAMES,
         "releaseType": release_type(release["prerelease"], version),
-        # Approved files wait for a person to press release on CurseForge.
-        "isMarkedForManualRelease": True,
+        # Public as soon as CurseForge's moderators approve it; nobody has to press release.
+        "isMarkedForManualRelease": False,
     }
     related = relations(dependencies, projects)
     if related:
@@ -162,8 +162,9 @@ def summary(settings, version, jar, metadata):
         f"- CurseForge project: {where}",
         f"- Game versions: {', '.join(metadata['gameVersionNames'])}",
         f"- Release type: {metadata['releaseType']}",
-        "- Relations: " + (", ".join(f"{r['slug']} ({r['type']})" for r in related) or "none, the jar needs no other mod"),
-        "- After approval: held until someone releases it on CurseForge",
+        "- Relations: " + (", ".join(f"{r['slug']} ({r['type']})" for r in related)
+                           or "none, the jar needs no other mod"),
+        "- Public once CurseForge's moderators approve it",
     ])
 
 
@@ -178,20 +179,22 @@ def main(argv, environ=os.environ, settings_file=SETTINGS_FILE, fetch=default_fe
     metadata = build_metadata(release, version, check_jar(jar, version))
     sha256 = hashlib.sha256(jar).hexdigest()
     details = summary(settings, version, jar, metadata)
+    plan = {"site": "curseforge", "project": settings["project"], "slug": settings["slug"], "version": version,
+            "jar": sha256, "metadata": metadata}
     if command == "plan":
         state = "enabled" if settings["enabled"] else "disabled in distribution.properties"
         text = (f"### {MOD_NAME} {version}: checked, not sent to CurseForge\n\n"
                 f"CurseForge publishing is {state}.\n\n{details}")
         print(text)
         write_env_file("GITHUB_STEP_SUMMARY", text)
-        write_env_file("GITHUB_OUTPUT", f"sha256={sha256}\nenabled={str(settings['enabled']).lower()}")
+        enabled = str(settings["enabled"]).lower()
+        write_env_file("GITHUB_OUTPUT", f"sha256={sha256}\nplan={seal(plan)}\nenabled={enabled}")
         return
     outcome = "not-sent"
     try:
         if not settings["enabled"]:
             fail("CurseForge publishing is disabled in distribution.properties. Nothing was sent.")
-        if environ.get("APPROVED_SHA256") != sha256:
-            fail("the jar isn't the one checked before approval. Nothing was sent.")
+        check_seal(plan, environ.get("APPROVED_PLAN"))
         token = environ.get("CURSEFORGE_TOKEN")
         if not token:
             fail("the curseforge environment has no CURSEFORGE_TOKEN secret. Nothing was sent.")
@@ -205,9 +208,8 @@ def main(argv, environ=os.environ, settings_file=SETTINGS_FILE, fetch=default_fe
     finally:
         write_env_file("GITHUB_OUTPUT", f"outcome={outcome}")
     text = (f"### {MOD_NAME} {version}: CurseForge received the file as {file_id}\n\n"
-            "It is not public yet. CurseForge's moderators review it, then someone releases it on CurseForge. "
-            "The upload API can't read the file back, so download it from CurseForge and compare its sha256 "
-            f"with this one before releasing it.\n\n{details}")
+            "It is not public yet: CurseForge's moderators review it first. The upload API can't read the file "
+            f"back, so compare the sha256 of the public download with this one.\n\n{details}")
     print(text)
     write_env_file("GITHUB_STEP_SUMMARY", text)
 

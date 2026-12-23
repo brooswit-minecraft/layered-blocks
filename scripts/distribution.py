@@ -1,10 +1,16 @@
 #!/usr/bin/env python3
 """What the CurseForge and Nexus workflows share: which release may be sent, and the checks on its jar.
 
-  distribution.py find   decides which GitHub release this workflow run is about and whether it asks
-                         to send it. Needs GH_TOKEN, GITHUB_REPOSITORY, GITHUB_EVENT_NAME,
-                         GITHUB_EVENT_PATH, GITHUB_REF and a checkout with all tags. Writes the
-                         outputs version (empty when there is nothing to do), send and newest.
+  distribution.py find     decides which GitHub release this workflow run is about and whether it asks
+                           to send it. Needs GH_TOKEN, GITHUB_REPOSITORY, GITHUB_EVENT_NAME,
+                           GITHUB_EVENT_PATH, GITHUB_REF and a checkout with all tags. Writes the
+                           outputs version (empty when there is nothing to do) and send.
+  distribution.py newest   says whether VERSION is the highest full release on GitHub right now. Needs
+                           GH_TOKEN and GITHUB_REPOSITORY. Writes the output newest.
+  distribution.py current SITE MAIN_DIR
+                           stops unless main, as it is now in MAIN_DIR, still allows this run to send to
+                           SITE: switched on, the same destination and the same publishing code. Only
+                           reads MAIN_DIR, never runs it.
 
 Only two things can start a send: the Release workflow finishing on main after a push to main of this
 repository, or a run by hand on main. Everything else stops here, before any job with a credential.
@@ -27,11 +33,19 @@ MINECRAFT = "1.21.1"
 # Mods in neoforge.mods.toml that are the platform, not other mods.
 PLATFORM = {"minecraft", "neoforge"}
 USER_AGENT = "brooswit-minecraft/layered-blocks-release"
-SETTINGS_FILE = Path(__file__).resolve().parents[1] / "distribution.properties"
 VERSION_RE = re.compile(r"\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?")
 RELEASE_WORKFLOW = ".github/workflows/release.yml"
 # The release workflow's own identity. A jar someone attached by hand was not built by it.
 PUBLISHER = "github-actions[bot]"
+ROOT = Path(__file__).resolve().parents[1]
+SETTINGS_FILE = ROOT / "distribution.properties"
+# Each site's lines in distribution.properties. The first is its switch, the others its destination.
+SITE_SETTINGS = {"curseforge": ("curseforge_publishing", "curseforge_project_id", "curseforge_project_slug"),
+                 "nexus": ("nexus_publishing", "nexus_mod_id", "nexus_file_id")}
+# The files a send job runs, besides the pinned actions.
+SHARED_CODE = ("scripts/distribution.py", "scripts/download_release.sh", "scripts/upload_record.py")
+SITE_CODE = {"curseforge": (".github/workflows/curseforge-publish.yml", "scripts/curseforge_release.py"),
+             "nexus": (".github/workflows/nexus-publish.yml", "scripts/nexus_release.py")}
 
 
 def fail(message):
@@ -74,6 +88,43 @@ def read_properties(text, keys):
         if len(values) != 1:
             fail(f"distribution.properties must set {key} exactly once (found {len(values)})")
     return [found[key][0] for key in keys]
+
+
+def code_revision():
+    """The commit this code was checked out at."""
+    return subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT, check=True, capture_output=True,
+                          text=True).stdout.strip()
+
+
+def seal(plan):
+    """One hash over everything a send depends on, including the commit whose code would send it."""
+    whole = {**plan, "code": code_revision()}
+    return hashlib.sha256(json.dumps(whole, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+
+
+def check_seal(plan, approved):
+    if not approved or seal(plan) != approved:
+        fail("this isn't what the plan job checked: the release, its notes, the destination or the code changed "
+             "since. Nothing was sent. Start a new run.")
+
+
+def current(site, main, ours=ROOT):
+    """Stops unless main still allows this send. Anything missing or unreadable there also stops."""
+    main, keys = Path(main), SITE_SETTINGS[site]
+    try:
+        planned, now = [read_properties((root / "distribution.properties").read_text(encoding="utf-8"), keys)
+                        for root in (ours, main)]
+        changed = [name for name in (*SHARED_CODE, *SITE_CODE[site])
+                   if (main / name).read_bytes() != (ours / name).read_bytes()]
+    except (OSError, UnicodeDecodeError) as error:
+        fail(f"main's current settings can't be read ({type(error).__name__}). Nothing was sent.")
+    if now[0] != "enabled":
+        fail(f"{keys[0]} is {now[0] or 'blank'} on main now. Nothing was sent.")
+    if now != planned:
+        fail("the destination on main is another one now. Nothing was sent. Start a new run.")
+    if changed:
+        fail(f"the publishing code on main has changed since this run started ({', '.join(changed)}). "
+             "Nothing was sent. Start a new run.")
 
 
 def check_release(release, version, directory):
@@ -230,6 +281,15 @@ def fetch_releases(environ, fetch=default_fetch):
 
 
 def main(argv, environ=os.environ, fetch=default_fetch, commit_of=tag_commit):
+    if len(argv) == 3 and argv[0] == "current" and argv[1] in SITE_SETTINGS:
+        current(*argv[1:])
+        print("Main still allows this: switched on, the same destination and the same publishing code.")
+        return
+    if argv == ["newest"]:
+        newest = is_newest(environ["VERSION"], fetch_releases(environ, fetch))
+        print(f"v{environ['VERSION']} is {'' if newest else 'not '}the newest full release on GitHub.")
+        write_env_file("GITHUB_OUTPUT", f"newest={str(newest).lower()}")
+        return
     if argv != ["find"]:
         raise SystemExit(__doc__)
     event = json.loads(Path(environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
@@ -238,11 +298,10 @@ def main(argv, environ=os.environ, fetch=default_fetch, commit_of=tag_commit):
     version = pick(request, releases, commit_of)
     if version is None:
         print("The Release run made no new release, so there is nothing to send.")
-        write_env_file("GITHUB_OUTPUT", "version=\nsend=false\nnewest=false")
+        write_env_file("GITHUB_OUTPUT", "version=\nsend=false")
         return
     print(f"This run is about v{version}.")
-    write_env_file("GITHUB_OUTPUT", f"version={version}\nsend={str(request['send']).lower()}\n"
-                                    f"newest={str(is_newest(version, releases)).lower()}")
+    write_env_file("GITHUB_OUTPUT", f"version={version}\nsend={str(request['send']).lower()}")
 
 
 if __name__ == "__main__":

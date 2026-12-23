@@ -7,14 +7,21 @@ version, never looks for an existing one and doesn't retry, so these steps stand
   nexus_release.py plan RELEASE_JSON DIR      checks the release and prints what would be sent. Never
                                               contacts Nexus, needs no key.
   nexus_release.py prepare RELEASE_JSON DIR   the same checks, then asks Nexus whether the file ID
-                                              belongs to the mod and whether the version is already
-                                              there. Writes the zip and the action's inputs.
+                                              belongs to the mod, whether the version is already there
+                                              and whether earlier unclear uploads arrived after all.
+                                              Writes the zip, the action's inputs and `listed`.
   nexus_release.py finish RELEASE_JSON DIR    asks Nexus what is really there now, whatever the action
                                               said, then adds the changelog and requirements if missing.
+                                              Writes `outcome`: sent (with file_id) or unknown.
+
+An upload that Nexus doesn't list a while later is unknown, not failed: it may still appear, and the API
+documents no way to make a repeated upload harmless. upload_record.py keeps that, and nothing more is sent
+to the page until Nexus lists the file or a person has settled it.
 
 All reads and writes use the official v3 API, https://api.nexusmods.com/openapi.yaml.
-Environment: VERSION; for prepare and finish NEXUSMODS_API_KEY, for prepare also APPROVED_SHA256 and
-NEWEST (whether this is the newest full release).
+Environment: VERSION; for prepare and finish NEXUSMODS_API_KEY and APPROVED_PLAN (the hash the plan step
+wrote, over the page, the file, the notes and the commit of this code); for prepare also NEWEST (whether
+this is the newest full release at this moment), and RECORD and UNRESOLVED (upload_record.py's answers).
 """
 import hashlib
 import io
@@ -28,12 +35,12 @@ from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.request import Request
 
-from distribution import (MOD_ID, MOD_NAME, SETTINGS_FILE, USER_AGENT, check_jar, check_release, default_fetch, fail,
-                          printable, read_properties, release_notes, release_type, write_env_file)
+from distribution import (MOD_ID, MOD_NAME, SETTINGS_FILE, SITE_SETTINGS, USER_AGENT, check_jar, check_release,
+                          check_seal, default_fetch, fail, printable, read_properties, release_notes, release_type,
+                          seal, write_env_file)
 
 API = "https://api.nexusmods.com/v3"
 GAME = "minecraft"
-SETTINGS = ("nexus_publishing", "nexus_mod_id", "nexus_file_id")
 # Mod id -> Nexus file ID (the same kind as nexus_file_id), for each mod the jar requires that is on
 # Nexus. Layered Blocks needs no other mod.
 NEXUS_FILES = {}
@@ -42,7 +49,7 @@ OFF_SITE = set()
 
 
 def read_settings(text):
-    switch, mod, file = read_properties(text, SETTINGS)
+    switch, mod, file = read_properties(text, SITE_SETTINGS["nexus"])
     if switch not in ("enabled", "disabled"):
         fail(f"nexus_publishing must be enabled or disabled, not {switch!r}")
     for key, value in (("nexus_mod_id", mod), ("nexus_file_id", file)):
@@ -136,12 +143,20 @@ def present(versions, version):
     """Nexus's entry for this version, in any category: an archived or removed one isn't sent again."""
     found = [v for v in versions if same(v["version"], version)]
     if len(found) > 1:
-        fail(f"Nexus lists {version} {len(found)} times ({', '.join(v['id'] for v in found)}). A person has to sort it out.")
+        fail(f"Nexus lists {version} {len(found)} times ({', '.join(v['id'] for v in found)}). "
+             "A person has to sort it out.")
     return found[0] if found else None
 
 
-def action_inputs(release, version, sha256, newest):
-    """What the upload action is told. Its archive_existing_version is always off in the workflow."""
+def newer_listed(versions, version):
+    """Whether Nexus already has a higher full version than this one."""
+    return any(re.fullmatch(r"v?\d+\.\d+\.\d+", v["version"].strip())
+               and numbers(v["version"].strip().removeprefix("v")) > numbers(version) for v in versions)
+
+
+def action_inputs(release, version, sha256):
+    """What the upload action is told. Its archive_existing_version is always off in the workflow, and
+    update_mod_version is decided just before sending: see `prepare`."""
     kind = release_type(release["prerelease"], version)
     return {
         "version": version,
@@ -149,7 +164,6 @@ def action_inputs(release, version, sha256, newest):
         "description": f"The GitHub release's own jar, unchanged. Jar sha256: {sha256}",
         # Nexus has no alpha or beta mark, so a prerelease stays out of the main files.
         "category": "main" if kind == "release" else "optional",
-        "update_mod_version": str(kind == "release" and newest).lower(),
     }
 
 
@@ -164,7 +178,8 @@ def require(nexus, uploaded, needed, say):
     definitions = []
     for mod, file, lowest in needed:
         fits = [v for v in nexus.versions(file) if re.fullmatch(r"\d+(\.\d+)*", v["version"])
-                and v["category"] in ("main", "optional", "old_version", "archived") and numbers(v["version"]) >= numbers(lowest)]
+                and v["category"] in ("main", "optional", "old_version", "archived")
+                and numbers(v["version"]) >= numbers(lowest)]
         if not fits:
             fail(f"Nexus has no {mod} {lowest} or newer to require. The uploaded file has no requirement yet.")
         first = min(fits, key=lambda v: numbers(v["version"]))
@@ -173,7 +188,36 @@ def require(nexus, uploaded, needed, say):
     nexus.call(path, {"dependency_definitions": definitions}, "PUT")
 
 
+def prepare(nexus, settings, version, environ, say):
+    """Asks Nexus before anything is sent. Returns whether to send, and whether it becomes the page's version."""
+    mod = nexus.mod(settings["mod"])
+    if settings["file"] not in [f["id"] for f in nexus.call(f"/mods/{mod}/files")["data"]["mod_files"]]:
+        fail(f"nexus_file_id {settings['file']} is not a file of mod {settings['mod']}. Nothing was sent.")
+    versions, unresolved = nexus.versions(settings["file"]), environ["UNRESOLVED"].split()
+    listed = [v for v in unresolved if present(versions, v)]
+    write_env_file("GITHUB_OUTPUT", f"listed={' '.join(listed)}")
+    missing = [v for v in unresolved if v not in listed]
+    if missing:
+        fail(f"an earlier upload of {', '.join(missing)} had no clear end, and Nexus doesn't list it yet. It may still "
+             "appear, so nothing was sent. Run this again later: it asks again. If the file is not coming, see "
+             "\"When something goes wrong\" in docs/publishing-setup.md.")
+    there = present(versions, version)
+    if there:
+        say(f"{version} is already on Nexus as {there['id']}, so it is not sent again")
+        return False, False
+    if environ["RECORD"] == "sent":
+        fail(f"{version} was sent to Nexus before, but Nexus doesn't list it now. Nothing was sent. "
+             "A person has to look.")
+    if environ["RECORD"] not in ("clear", "unknown"):
+        fail(f"the upload record says {environ['RECORD']!r}. Nothing was sent.")
+    say(f"{version} is not on Nexus yet")
+    newest = environ.get("NEWEST") == "true" and "-" not in version and not newer_listed(versions, version)
+    say(f"Becomes the page's version: {'yes' if newest else 'no, it is not the newest full release'}")
+    return True, newest
+
+
 def finish(nexus, settings, release, version, needed, action_result, say, wait=time.sleep, tries=6):
+    write_env_file("GITHUB_OUTPUT", "outcome=unknown")
     found = None
     for attempt in range(tries):
         if attempt:
@@ -182,8 +226,10 @@ def finish(nexus, settings, release, version, needed, action_result, say, wait=t
         if found:
             break
     if not found:
-        fail(f"Nexus doesn't list {version}, so it was not published (the upload step ended with: {action_result}). "
-             "Running this again is safe: it looks for the version again before sending.")
+        fail(f"Nexus doesn't list {version} (the upload step ended with: {action_result}). It may still appear, so "
+             "this is recorded as unknown and nothing more is sent to the page until that is settled. Run this again "
+             "later: it asks Nexus again and doesn't send twice. See docs/publishing-setup.md.")
+    write_env_file("GITHUB_OUTPUT", f"outcome=sent\nfile_id={found['id']}")
     if action_result == "failure":
         say("The upload step reported an error, but Nexus does list the file. It is not sent again.")
     say(f"Nexus file version: {found['id']} ({found['category']}, scan {found['security_scan_status']})")
@@ -208,10 +254,12 @@ def main(argv, environ=os.environ, settings_file=SETTINGS_FILE, fetch=default_fe
     release = json.loads(Path(release_file).read_text(encoding="utf-8"))
     jar = check_release(release, version, directory)
     needed = required_files(check_jar(jar, version))
-    release_notes(release, version)
+    notes = release_notes(release, version)
     sha256 = hashlib.sha256(jar).hexdigest()
-    inputs = action_inputs(release, version, sha256, environ.get("NEWEST") == "true")
+    inputs = action_inputs(release, version, sha256)
     archive = make_zip(jar, f"{MOD_ID}-{version}.jar")
+    plan = {"site": "nexus", "mod": settings["mod"], "file": settings["file"], "jar": sha256,
+            "zip": hashlib.sha256(archive).hexdigest(), "inputs": inputs, "changelog": notes, "requires": needed}
     lines = []
 
     def say(line):
@@ -227,30 +275,27 @@ def main(argv, environ=os.environ, settings_file=SETTINGS_FILE, fetch=default_fe
             say(f"Jar sha256: `{sha256}` (same as GitHub's)")
             say(f"Zip sha256: `{hashlib.sha256(archive).hexdigest()}`")
             say(f"Nexus page: mod {settings['mod'] or 'not set yet'}, file ID {settings['file'] or 'not set yet'}")
-            say(f"Category: {inputs['category']}; page version updated: {inputs['update_mod_version']}")
+            say(f"Category: {inputs['category']}")
+            say("Page version: changed only if this is still the newest full release when it is sent")
             say("Requires: " + (", ".join(f"{mod} {low}" for mod, _, low in needed) or "no other mod on Nexus"))
-            write_env_file("GITHUB_OUTPUT", f"sha256={sha256}\nenabled={str(settings['enabled']).lower()}")
+            enabled = str(settings["enabled"]).lower()
+            write_env_file("GITHUB_OUTPUT", f"sha256={sha256}\nplan={seal(plan)}\nenabled={enabled}")
             return
         if not settings["enabled"]:
             fail("Nexus publishing is disabled in distribution.properties. Nothing was sent.")
+        check_seal(plan, environ.get("APPROVED_PLAN"))
         nexus = Nexus(environ, fetch)
         if command == "finish":
             finish(nexus, settings, release, version, needed, environ.get("ACTION_RESULT"), say, wait)
             return
-        if environ.get("APPROVED_SHA256") != sha256:
-            fail("the jar isn't the one checked before approval. Nothing was sent.")
         if environ.get("RUNNER_DEBUG") == "1":
             fail("debug logging is on, and the upload action would write its request headers to the log. "
                  "Run this again without debug logging. Nothing was sent.")
-        mod = nexus.mod(settings["mod"])
-        if settings["file"] not in [f["id"] for f in nexus.call(f"/mods/{mod}/files")["data"]["mod_files"]]:
-            fail(f"nexus_file_id {settings['file']} is not a file of mod {settings['mod']}. Nothing was sent.")
-        there = present(nexus.versions(settings["file"]), version)
-        say(f"{version} is already on Nexus as {there['id']}, so it is not sent again" if there
-            else f"{version} is not on Nexus yet")
+        send, newest = prepare(nexus, settings, version, environ, say)
         target = Path(directory) / f"{MOD_ID}-{version}.zip"
         target.write_bytes(archive)
-        outputs = {**inputs, "send": str(not there).lower(), "file_id": settings["file"], "filename": str(target)}
+        outputs = {**inputs, "update_mod_version": str(newest).lower(), "send": str(send).lower(),
+                   "file_id": settings["file"], "filename": str(target)}
         write_env_file("GITHUB_OUTPUT", "\n".join(f"{key}={value}" for key, value in outputs.items()))
     except SystemExit as stopped:
         title = "stopped"

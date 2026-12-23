@@ -10,7 +10,7 @@ The accounts, environment and switch are described in [publishing-setup.md](publ
 
 | Run | What happens |
 | --- | --- |
-| A Release run finished on `main` and made a release | Checks it. If publishing is enabled, waits for approval in the `curseforge` environment, checks again, uploads once. |
+| A Release run finished on `main` and made a release | Checks it. If publishing is enabled, checks again and uploads once. |
 | A Release run that made no release | Nothing. |
 | By hand, `send` off (default) | Checks the GitHub release and prints what would be sent. Doesn't contact CurseForge. |
 | By hand, `send` on | The same as after a release. Fails while publishing is disabled. |
@@ -23,7 +23,8 @@ Checks before anything can be sent:
   Releases from now on also carry a `.sha512` file, which must match too.
 - The jar's own `neoforge.mods.toml` says `layeredslopes`, the same version, Minecraft `[1.21.1]` and
   NeoForge.
-- The jar sent after approval has the same hash as the one shown before it.
+- Project, jar, metadata and publishing code are the ones the run checked first, and `main` still has publishing
+  enabled for that project at the moment of sending.
 
 What CurseForge is told:
 
@@ -33,7 +34,7 @@ What CurseForge is told:
 - **Relations:** taken from the jar's required, optional and incompatible mods. Layered Blocks needs no
   other mod, so it has none. A jar that names a mod without a verified project in `CURSEFORGE_PROJECTS` stops.
 - **Changelog:** the GitHub release notes.
-- **Manual release:** always on, so an approved file stays hidden until someone releases it on CurseForge.
+- **Manual release:** off, so a file becomes public once CurseForge's moderators approve it.
 
 A run counts as sent only when CurseForge answers with a file ID. If the answer is lost or unclear, the run
 fails, says it doesn't know, and that version is blocked until a person has looked.
@@ -49,7 +50,7 @@ that version and `found` set to `sent`.
 A person still has to check on CurseForge:
 
 1. the project ID, before it is written into `distribution.properties`;
-2. that the version wasn't already uploaded there by hand, before approving;
-3. that the file downloaded from CurseForge has the same sha256, before releasing it there.
+2. that no version uploaded there by hand is still unrecorded, before publishing is turned on;
+3. after the first upload, that the file downloaded from CurseForge has the same sha256.
 
 [api]: https://support.curseforge.com/support/solutions/articles/9000197321-curseforge-api

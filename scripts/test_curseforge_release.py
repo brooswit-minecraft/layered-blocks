@@ -8,7 +8,6 @@ from pathlib import Path
 from unittest import mock
 from urllib.error import HTTPError, URLError
 
-import curseforge_record as record
 import curseforge_release as cr
 import distribution
 
@@ -88,8 +87,17 @@ class Base(unittest.TestCase):
             cr.main([command, str(self.dir / "release.json"), str(self.dir)], environ, self.dir / "settings", fetch)
         return out.getvalue()
 
+    def planned(self):
+        """The hash the plan job would hand to the send job for what is on disk now."""
+        output = self.dir / "plan-output"
+        output.write_text("")
+        with mock.patch("sys.stdout", io.StringIO()), mock.patch.dict("os.environ", {"GITHUB_OUTPUT": str(output)}):
+            cr.main(["plan", str(self.dir / "release.json"), str(self.dir)], {"VERSION": "0.8.0"},
+                    self.dir / "settings", FakeCurseForge())
+        return dict(line.split("=", 1) for line in output.read_text().splitlines())["plan"]
+
     def approved(self, **extra):
-        return {"APPROVED_SHA256": hashlib.sha256(self.jar).hexdigest(), "CURSEFORGE_TOKEN": "t", **extra}
+        return {"APPROVED_PLAN": self.planned(), "CURSEFORGE_TOKEN": "t", **extra}
 
     def assertStops(self, words, call, *args, **kwargs):
         with self.assertRaises(SystemExit) as stopped:
@@ -192,8 +200,25 @@ class SendTest(Base):
         self.write(settings=OFF)
         self.assertStops("disabled", self.run_main, "send", site, **self.approved())
         self.write(settings=ON)
-        self.assertStops("before approval", self.run_main, "send", site, **self.approved(APPROVED_SHA256="0"))
+        for plan in ("0" * 64, "", None):
+            self.assertStops("isn't what the plan job checked", self.run_main, "send", site,
+                             **self.approved(APPROVED_PLAN=plan))
         self.assertStops("CURSEFORGE_TOKEN", self.run_main, "send", site, **self.approved(CURSEFORGE_TOKEN=""))
+        self.assertEqual(site.requests, [])
+
+    def test_anything_that_changed_since_the_plan_sends_nothing(self):
+        self.write(settings=ON)
+        approved, site = self.approved(), FakeCurseForge()
+        other = make_jar(extra="# another build\n")
+        for change in ({"settings": ON.replace("1234", "1235")}, {"settings": ON.replace("some-mod", "other-mod")},
+                       {"release": make_release(self.jar, body="other notes")},
+                       {"release": make_release(self.jar, prerelease=True)}, {"jar": other}):
+            self.write(**{"settings": ON, **change})
+            with self.subTest(change=change):
+                self.assertStops("isn't what the plan job checked", self.run_main, "send", site, **approved)
+        self.write(settings=ON)
+        with mock.patch.object(distribution, "code_revision", return_value="b" * 40):
+            self.assertStops("isn't what the plan job checked", self.run_main, "send", site, **approved)
         self.assertEqual(site.requests, [])
 
     def test_unknown_game_version_sends_nothing(self):
@@ -216,7 +241,7 @@ class SendTest(Base):
         self.assertEqual(metadata, {
             "changelog": "### Fixed\n- a thing", "changelogType": "markdown", "displayName": "Layered Blocks 0.8.0",
             "gameVersionNames": ["1.21.1", "NeoForge", "Client", "Server"], "releaseType": "release",
-            "isMarkedForManualRelease": True})
+            "isMarkedForManualRelease": False})
 
     def test_anything_but_a_file_id_is_never_success_or_retried(self):
         url = "https://minecraft.curseforge.com/"
@@ -238,129 +263,6 @@ class SendTest(Base):
 
     def test_redirects_are_not_followed(self):
         self.assertIsNone(distribution.NoRedirect().redirect_request(None, None, 302, "", {}, "https://elsewhere"))
-
-
-class FakeGitHub:
-    """GitHub's deployments, as far as the upload record uses them."""
-
-    def __init__(self):
-        self.deployments = []
-
-    def __call__(self, request, timeout=None):
-        path = request.full_url.split("/repos/o/r/deployments", 1)[1]
-        body = json.loads(request.data) if request.data else None
-        if body and not path:
-            self.deployments.insert(0, {"id": len(self.deployments) + 1, "creator": {"login": "github-actions[bot]"},
-                                        "statuses": [], **body})
-            answer = self.deployments[0]
-        elif body:
-            answer = self.find(path)["statuses"]
-            answer.append(body)
-        elif "/statuses" in path:
-            answer = self.find(path)["statuses"]
-        else:
-            ref = path.split("&ref=")[1].split("&")[0]
-            answer = [d for d in self.deployments if d["ref"] == ref and d["task"] == "curseforge-upload"]
-        return Response(json.dumps(answer).encode())
-
-    def find(self, path):
-        return next(d for d in self.deployments if d["id"] == int(path.split("/")[1]))
-
-    def ends(self):
-        return [[status["state"] for status in d["statuses"]] for d in self.deployments]
-
-
-class RepeatTest(Base):
-    """Whole runs of the workflow's send job, against a pretend GitHub and a pretend CurseForge."""
-
-    def setUp(self):
-        super().setUp()
-        self.github = FakeGitHub()
-        self.write(settings=ON)
-
-    def step(self, command, **environ):
-        output = self.dir / "output"
-        output.write_text("")
-        environ = {"GH_TOKEN": "g", "GITHUB_REPOSITORY": "o/r", "VERSION": "0.8.0",
-                   "SHA256": hashlib.sha256(self.jar).hexdigest(), **environ}
-        with mock.patch("sys.stdout", io.StringIO()), mock.patch.dict("os.environ", {"GITHUB_OUTPUT": str(output)}):
-            record.main([command], environ, self.github)
-        return dict(line.split("=", 1) for line in output.read_text().splitlines())
-
-    def send_job(self, site, dies=False, **environ):
-        """start, send, then finish with whatever outcome send wrote."""
-        deployment = self.step("start")["deployment"]
-        if dies:
-            return
-        output = self.dir / "send-output"
-        output.write_text("")
-        with mock.patch("sys.stdout", io.StringIO()), mock.patch.dict("os.environ", {"GITHUB_OUTPUT": str(output)}):
-            try:
-                cr.main(["send", str(self.dir / "release.json"), str(self.dir)],
-                        {"VERSION": "0.8.0", **self.approved(**environ)}, self.dir / "settings", site)
-            except SystemExit:
-                pass
-        written = dict(line.split("=", 1) for line in output.read_text().splitlines())
-        self.step("finish", DEPLOYMENT=deployment, OUTCOME=written.get("outcome", ""), FILE_ID=written.get("file_id", ""))
-
-    def test_a_sent_version_is_never_sent_again(self):
-        self.send_job(FakeCurseForge())
-        self.assertEqual(self.github.ends(), [["success"]])
-        self.assertEqual(self.step("check"), {"state": "sent"})
-        again = FakeCurseForge()
-        self.assertStops("already sent", self.send_job, again)
-        self.assertEqual(again.requests, [])
-
-    def test_a_sent_version_can_t_be_replaced_by_another_jar(self):
-        self.send_job(FakeCurseForge())
-        self.assertStops("never replaced", self.step, "check", SHA256="0" * 64)
-
-    def test_a_lost_answer_blocks_repeats_until_a_person_looks(self):
-        for lost in (TimeoutError(), URLError("lost"), HTTPError("u", 502, "", {}, io.BytesIO(b"")), b"<html>"):
-            for found, after in (("not-sent", "clear"), ("sent", "sent")):
-                with self.subTest(lost=lost, found=found):
-                    self.github = FakeGitHub()
-                    self.send_job(FakeCurseForge(lost))
-                    self.assertEqual(self.github.ends(), [["error"]])
-                    self.assertStops("without a clear answer", self.step, "check")
-                    self.assertStops("without a clear answer", self.send_job, FakeCurseForge())
-                    self.step("settle", FOUND=found)
-                    self.assertEqual(self.step("check"), {"state": after})
-
-    def test_a_job_that_dies_while_sending_counts_as_unknown(self):
-        self.send_job(FakeCurseForge(), dies=True)
-        self.assertEqual(self.github.ends(), [[]])
-        self.assertStops("without a clear answer", self.step, "check")
-
-    def test_a_refusal_or_a_stopped_check_can_be_sent_again(self):
-        refused = HTTPError("u", 403, "", {}, io.BytesIO(b"no"))
-        for site, extra in ((FakeCurseForge(refused), {}), (FakeCurseForge(versions=[]), {}),
-                            (FakeCurseForge(), {"CURSEFORGE_TOKEN": ""})):
-            self.github = FakeGitHub()
-            self.send_job(site, **extra)
-            self.assertEqual(self.github.ends(), [["failure"]])
-            self.send_job(FakeCurseForge())
-            self.assertEqual(self.github.ends(), [["success"], ["failure"]])
-
-    def test_another_version_is_not_affected(self):
-        self.send_job(FakeCurseForge(TimeoutError()))
-        self.assertEqual(self.step("check", VERSION="0.8.1"), {"state": "clear"})
-
-    def test_settling_needs_an_unknown_upload_and_a_clear_answer(self):
-        self.assertStops("nothing to record", self.step, "settle", FOUND="not-sent")
-        self.assertStops("must be", self.step, "settle", FOUND="nothing")
-
-    def test_a_version_uploaded_by_hand_can_be_recorded_so_it_isn_t_sent(self):
-        self.step("settle", FOUND="sent")
-        self.assertEqual(self.step("check"), {"state": "sent"})
-        self.assertStops("already sent", self.send_job, FakeCurseForge())
-        self.assertStops("nothing to record", self.step, "settle", FOUND="sent")
-
-    def test_the_record_waits_for_nothing_and_merges_nothing(self):
-        self.step("start")
-        [made] = self.github.deployments
-        self.assertEqual((made["auto_merge"], made["required_contexts"], made["environment"]),
-                         (False, [], "curseforge-record"))
 
 
 if __name__ == "__main__":

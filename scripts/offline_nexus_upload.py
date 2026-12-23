@@ -4,9 +4,10 @@
   offline_nexus_upload.py ACTION_DIR
 
 ACTION_DIR is a checkout of Nexus-Mods/upload-action at the commit nexus-publish.yml pins. The real
-prepare step, that action's real code (with the inputs nexus-publish.yml gives it) and the real finish
-step run in order, for first uploads, repeats, lost answers and refusals. Nothing leaves this machine:
-every address is 127.0.0.1 and the key is made up.
+prepare step, that action's real code (with the inputs nexus-publish.yml gives it), the real finish step
+and the real upload record around them run in order, for first uploads, repeats, lost answers, late arrivals,
+refusals, overlapping runs and releases sent out of order. Nothing leaves this machine: every address is
+127.0.0.1, GitHub is pretended in memory and the key is made up.
 """
 import hashlib
 import io
@@ -22,8 +23,10 @@ from contextlib import redirect_stdout
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+import distribution
 import nexus_release as nr
 from test_curseforge_release import make_jar, make_release
+from test_upload_record import FakeGitHub, run_record
 
 KEY = "made-up-key-for-the-offline-test"
 WORKFLOW = Path(__file__).resolve().parents[1] / ".github/workflows/nexus-publish.yml"
@@ -35,7 +38,9 @@ class PretendNexus:
 
     def __init__(self):
         self.uploads, self.versions, self.changelogs, self.calls = {}, [], [], []
-        self.trouble = {}  # "METHOD path" -> "refuse" (does nothing) or "lose answer" (does it, then breaks)
+        # "METHOD path" -> "refuse" (does nothing), "lose answer" (does it, then breaks), or "show late" (does
+        # it and breaks, but the version isn't listed until `appear`)
+        self.trouble, self.late = {}, []
         nexus = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -74,7 +79,18 @@ class PretendNexus:
         if trouble == "refuse":
             return 503, {"detail": "try later"}
         result = self.act(method, path.split("?")[0], body)
-        return (None, None) if trouble == "lose answer" else result
+        if trouble == "show late":
+            self.late.append(self.versions.pop())
+        return (None, None) if trouble else result
+
+    def appear(self):
+        self.versions += self.late
+        self.late = []
+        return len(self.versions)
+
+    def page_version(self):
+        """What the mod page would show: the last version that was sent to become it."""
+        return next((v["version"] for v in reversed(self.versions) if v["sent"]["update_mod_version"]), None)
 
     def act(self, method, path, body):
         parts = path.strip("/").split("/")
@@ -125,26 +141,40 @@ def action_settings():
 class SendJob:
     def __init__(self, action, folder):
         self.action, self.folder, self.log = Path(action), Path(folder), ""
-        self.nexus, self.jar = PretendNexus(), make_jar()
-        (self.folder / "layeredslopes-0.8.0.jar").write_bytes(self.jar)
-        (self.folder / "release.json").write_text(json.dumps(make_release(self.jar)))
+        self.nexus, self.github, self.jars = PretendNexus(), FakeGitHub(()), {}
+        self.release("0.8.0")
         (self.folder / "settings").write_text(
             f"nexus_publishing=enabled\nnexus_mod_id=1624\nnexus_file_id={FILE}\n")
 
-    def script(self, command, **environ):
+    def release(self, version):
+        self.jars[version] = make_jar(version)
+        (self.folder / f"layeredslopes-{version}.jar").write_bytes(self.jars[version])
+        (self.folder / f"release-{version}.json").write_text(json.dumps(make_release(self.jars[version], version)))
+        self.github.releases.append(version)
+
+    def script(self, command, version, **environ):
         output, printed = self.folder / "output", io.StringIO()
         output.write_text("")
-        environ = {"VERSION": "0.8.0", "NEWEST": "true", "NEXUSMODS_API_KEY": KEY,
-                   "NEXUSMODS_API_BASE": self.nexus.address,
-                   "APPROVED_SHA256": hashlib.sha256(self.jar).hexdigest(), **environ}
+        environ = {"VERSION": version, "NEXUSMODS_API_KEY": KEY, "NEXUSMODS_API_BASE": self.nexus.address,
+                   "GH_TOKEN": "none", "GITHUB_REPOSITORY": "o/r", **environ}
         os.environ["GITHUB_OUTPUT"] = str(output)
         try:
             with redirect_stdout(printed):
-                nr.main([command, str(self.folder / "release.json"), str(self.folder)], environ,
-                        self.folder / "settings", wait=lambda seconds: None)
+                if command == "newest":
+                    distribution.main([command], environ, self.github)
+                else:
+                    nr.main([command, str(self.folder / f"release-{version}.json"), str(self.folder)], environ,
+                            self.folder / "settings", wait=lambda seconds: None)
         finally:
             self.log += printed.getvalue()
-        return dict(line.split("=", 1) for line in output.read_text().splitlines())
+        return self.written()
+
+    def written(self):
+        return dict(line.split("=", 1) for line in (self.folder / "output").read_text().splitlines())
+
+    def record(self, command, version, **environ):
+        return run_record(self.github, self.folder / "record-output", "nexus", command, VERSION=version,
+                          SHA256=hashlib.sha256(self.jars[version]).hexdigest(), **environ)
 
     def upload(self, prepared):
         environ = {"PATH": os.environ["PATH"], "NEXUSMODS_API_BASE": self.nexus.address,
@@ -164,14 +194,34 @@ class SendJob:
         self.log += done.stdout + done.stderr
         return "success" if done.returncode == 0 else "failure"
 
-    def run(self, trouble=None):
-        """The send job's steps in order: what became of the upload step, and whether the job is green."""
+    def run(self, trouble=None, version="0.8.0", meanwhile=None):
+        """The plan and send jobs' steps in order: what became of the upload step, and whether the run is green.
+        `meanwhile` is what happens after this run looked, just before it records its own upload."""
         self.nexus.trouble = trouble or {}
         result = ""
         try:
-            prepared = self.script("prepare")
-            result = self.upload(prepared) if prepared["send"] == "true" else "skipped"
-            self.script("finish", ACTION_RESULT=result)
+            plan = self.script("plan", version, NEXUSMODS_API_KEY="")["plan"]
+            look = self.record("check", version)
+            newest = self.script("newest", version, NEXUSMODS_API_KEY="")["newest"]
+            try:
+                prepared = self.script("prepare", version, APPROVED_PLAN=plan, NEWEST=newest, RECORD=look["state"],
+                                       UNRESOLVED=look["unresolved"])
+            finally:
+                if self.written().get("listed"):
+                    self.record("resolve", version, LISTED=self.written()["listed"])
+            result, started = "skipped", None
+            if meanwhile:
+                meanwhile()
+            if prepared["send"] == "true":
+                result = "stopped"
+                started = self.record("start", version, PLAN=plan)["deployment"]
+                result = self.upload(prepared)
+            try:
+                self.script("finish", version, APPROVED_PLAN=plan, ACTION_RESULT=result)
+            finally:
+                if started:
+                    self.record("finish", version, DEPLOYMENT=started, OUTCOME=self.written().get("outcome", ""),
+                                FILE_ID=self.written().get("file_id", ""))
             return result, True
         except SystemExit as stopped:
             self.log += str(stopped)
@@ -213,7 +263,8 @@ def main(action):
     [stored] = first.nexus.uploads.values()
     with zipfile.ZipFile(io.BytesIO(stored["data"])) as archive:
         check("the zip Nexus got holds only the release's exact jar",
-              archive.namelist() == ["layeredslopes-0.8.0.jar"] and archive.read(archive.namelist()[0]) == first.jar)
+              archive.namelist() == ["layeredslopes-0.8.0.jar"]
+              and archive.read(archive.namelist()[0]) == first.jars["0.8.0"])
     check("it was sent in several parts", len(stored["parts"]) > 1)
     check("the release's changelog was added once", [c["version"] for c in first.nexus.changelogs] == ["0.8.0"])
     calls = len(first.nexus.calls)
@@ -224,14 +275,37 @@ def main(action):
     check("the job finds the file and is green", lost.run({create: "lose answer"}) == ("failure", True))
     check("running it again sends nothing", lost.run() == ("skipped", True) and len(lost.nexus.versions) == 1)
 
-    refused = job("Nexus refuses the new version")
-    check("the job is red and nothing is listed",
-          refused.run({create: "refuse"})[1] is False and refused.nexus.versions == [])
-    check("a retry sends it once", refused.run() == ("success", True) and len(refused.nexus.versions) == 1)
+    late = job("Nexus adds the version, but lists it only after the job has given up")
+    check("the job is red", late.run({create: "show late"}) == ("failure", False) and late.nexus.versions == [])
+    late.release("0.9.0")
+    check("until it is listed, neither it nor a newer version is sent",
+          [late.run(), late.run(), late.run(version="0.9.0")] == [("", False)] * 3 and len(late.nexus.uploads) == 1)
+    check("once it is listed, a run records it and sends nothing",
+          late.nexus.appear() == 1 and late.run() == ("skipped", True) and len(late.nexus.uploads) == 1)
+    check("the newer version then goes, and becomes the page's version",
+          late.run(version="0.9.0") == ("success", True) and late.nexus.page_version() == "0.9.0")
 
-    early = job("The upload is refused before any file is sent")
-    check("the job is red", early.run({"POST /uploads/multipart": "refuse"})[1] is False)
-    check("a retry sends it once", early.run() == ("success", True) and len(early.nexus.versions) == 1)
+    for name, call in (("Nexus refuses the new version", create),
+                       ("The upload is refused before any file is sent", "POST /uploads/multipart")):
+        refused = job(name)
+        check("the job is red and nothing is listed",
+              refused.run({call: "refuse"})[1] is False and refused.nexus.versions == [])
+        check("running it again stops, because the action doesn't say why it failed", refused.run() == ("", False))
+        refused.record("settle", "0.8.0", FOUND="not-sent")
+        check("after a person recorded that it never arrived, it is sent once",
+              refused.run() == ("success", True) and len(refused.nexus.versions) == 1)
+
+    twice = job("Two runs overlap, and both saw that the version was missing")
+    others = []
+    check("the second run stops before uploading",
+          twice.run(meanwhile=lambda: others.append(twice.run())) == ("stopped", False))
+    check("the version was sent once", others == [("success", True)] and len(twice.nexus.uploads) == 1)
+
+    order = job("A newer release was sent before an older one")
+    order.release("0.9.0")
+    check("both are sent, and the page's version stays the newer one",
+          [order.run(version=v) for v in ("0.9.0", "0.8.0")] == [("success", True)] * 2
+          and len(order.nexus.versions) == 2 and order.nexus.page_version() == "0.9.0")
 
     blind = job("Nexus can't say which versions exist")
     check("the job is red and the action never runs",
@@ -249,7 +323,8 @@ def main(action):
     check("the key is in no line GitHub shows", shown and not any(KEY in line for line in shown))
     debug = job("Debug logging is on")
     try:
-        debug.script("prepare", RUNNER_DEBUG="1")
+        plan = debug.script("plan", "0.8.0", NEXUSMODS_API_KEY="")["plan"]
+        debug.script("prepare", "0.8.0", APPROVED_PLAN=plan, RECORD="clear", UNRESOLVED="", RUNNER_DEBUG="1")
         stopped = False
     except SystemExit:
         stopped = True

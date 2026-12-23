@@ -9,6 +9,7 @@ from pathlib import Path
 from unittest import mock
 from urllib.error import HTTPError, URLError
 
+import distribution
 import nexus_release as nr
 from test_curseforge_release import Response, make_jar, make_release
 
@@ -67,18 +68,21 @@ class Base(unittest.TestCase):
     def write(self, settings=ON, jar=None, version="0.8.0", **release):
         self.jar = jar or self.jar
         (self.dir / f"layeredslopes-{version}.jar").write_bytes(self.jar)
-        (self.dir / "release.json").write_text(json.dumps(make_release(self.jar, version, **release)))
+        (self.dir / f"release-{version}.json").write_text(json.dumps(make_release(self.jar, version, **release)))
         (self.dir / "settings").write_text(settings)
 
     def run_step(self, command, site=None, **environ):
-        environ = {"VERSION": "0.8.0", "NEWEST": "true", "NEXUSMODS_API_KEY": "the-key",
-                   "APPROVED_SHA256": hashlib.sha256(self.jar).hexdigest(), **environ}
+        """One step of the workflow. Unless told otherwise, the plan job saw exactly what is on disk now."""
+        environ = {"VERSION": "0.8.0", "NEWEST": "true", "NEXUSMODS_API_KEY": "the-key", "RECORD": "clear",
+                   "UNRESOLVED": "", **environ}
+        if command != "plan" and "APPROVED_PLAN" not in environ:
+            environ["APPROVED_PLAN"] = self.run_step("plan", VERSION=environ["VERSION"])["plan"]
         (self.dir / "output").write_text("")
         self.printed = io.StringIO()
         with contextlib.redirect_stdout(self.printed), \
                 mock.patch.dict("os.environ", {"GITHUB_OUTPUT": str(self.dir / "output")}):
-            nr.main([command, str(self.dir / "release.json"), str(self.dir)], environ, self.dir / "settings",
-                    site or self.no_contact, lambda seconds: None)
+            nr.main([command, str(self.dir / f"release-{environ['VERSION']}.json"), str(self.dir)], environ,
+                    self.dir / "settings", site or self.no_contact, lambda seconds: None)
         return dict(line.split("=", 1) for line in (self.dir / "output").read_text().splitlines())
 
     def no_contact(self, request, timeout=None):
@@ -116,8 +120,9 @@ class ZipTest(unittest.TestCase):
 class PlanTest(Base):
     def test_plan_needs_no_key_and_contacts_nobody(self):
         self.write(OFF)
-        self.assertEqual(self.run_step("plan", NEXUSMODS_API_KEY=""),
-                         {"sha256": hashlib.sha256(self.jar).hexdigest(), "enabled": "false"})
+        output = self.run_step("plan", NEXUSMODS_API_KEY="")
+        self.assertRegex(output.pop("plan"), "^[0-9a-f]{64}$")
+        self.assertEqual(output, {"sha256": hashlib.sha256(self.jar).hexdigest(), "enabled": "false"})
         self.assertIn("disabled in distribution.properties", self.printed.getvalue())
 
     def test_a_changed_draft_or_mislabelled_release_stops(self):
@@ -140,11 +145,25 @@ class PrepareTest(Base):
         for step in ("prepare", "finish"):
             self.assertStops("disabled", step)
 
-    def test_missing_key_other_jar_and_debug_logging_stop_before_contact(self):
+    def test_missing_key_other_plan_and_debug_logging_stop_before_contact(self):
         self.assertStops("no NEXUSMODS_API_KEY", "prepare", NEXUSMODS_API_KEY="")
-        self.assertStops("isn't the one checked", "prepare", APPROVED_SHA256="0" * 64)
-        self.assertStops("isn't the one checked", "prepare", APPROVED_SHA256="")
+        for plan in ("0" * 64, "", None):
+            self.assertStops("isn't what the plan job checked", "prepare", APPROVED_PLAN=plan)
         self.assertStops("debug logging", "prepare", RUNNER_DEBUG="1")
+
+    def test_anything_that_changed_since_the_plan_stops_before_contact(self):
+        approved = self.run_step("plan")["plan"]
+        jar = self.jar
+        for change in ({"settings": ON.replace("77", "78")}, {"settings": ON.replace("1624", "1625")},
+                       {"body": "other notes"}, {"prerelease": True}, {"jar": make_jar(extra="# another build\n")}):
+            self.write(**{"jar": jar, **change})
+            for step in ("prepare", "finish"):
+                with self.subTest(change=change, step=step):
+                    self.assertStops("isn't what the plan job checked", step, APPROVED_PLAN=approved)
+        self.write(jar=jar)
+        with mock.patch.object(distribution, "code_revision", return_value="b" * 40):
+            self.assertStops("isn't what the plan job checked", "prepare", APPROVED_PLAN=approved)
+        self.assertEqual(self.run_step("prepare", FakeNexus(), APPROVED_PLAN=approved)["send"], "true")
 
     def test_the_key_goes_only_to_nexus(self):
         for base in ("https://example.com/v3", "http://api.nexusmods.com/v3", "http://127.0.0.1.example.com/",
@@ -184,10 +203,30 @@ class PrepareTest(Base):
                 self.assertNotIn("send=true", (self.dir / "output").read_text())
 
     def test_prereleases_and_older_versions_keep_the_page_version(self):
-        self.assertEqual(self.run_step("prepare", FakeNexus(), NEWEST="false")["update_mod_version"], "false")
+        for newest in ("false", ""):
+            self.assertEqual(self.run_step("prepare", FakeNexus(), NEWEST=newest)["update_mod_version"], "false")
+        # Nexus has a newer full version, whatever GitHub's list said.
+        for name, updates in (("0.9.0", "false"), ("v0.10.0", "false"), ("0.9.0-alpha.1", "true"), ("0.7.9", "true")):
+            with self.subTest(name=name):
+                output = self.run_step("prepare", FakeNexus([entry(1, name)]))
+                self.assertEqual((output["send"], output["update_mod_version"]), ("true", updates))
         self.write(jar=make_jar("0.9.0-alpha.1"), version="0.9.0-alpha.1", prerelease=True)
         output = self.run_step("prepare", FakeNexus(), VERSION="0.9.0-alpha.1")
         self.assertEqual((output["category"], output["update_mod_version"]), ("optional", "false"))
+
+
+    def test_unclear_earlier_uploads_must_be_on_nexus_before_anything_is_sent(self):
+        site = FakeNexus([entry(1, "0.7.0")])
+        self.assertStops("may still appear", "prepare", site, RECORD="unknown", UNRESOLVED="0.7.0 0.7.1")
+        self.assertIn("listed=0.7.0\n", (self.dir / "output").read_text())
+        self.assertNotIn("send=", (self.dir / "output").read_text())
+        self.assertStops("may still appear", "prepare", site, RECORD="unknown", UNRESOLVED="0.8.0")
+        output = self.run_step("prepare", site, RECORD="unknown", UNRESOLVED="0.7.0")
+        self.assertEqual((output["listed"], output["send"]), ("0.7.0", "true"))
+
+    def test_a_sent_version_nexus_no_longer_lists_and_a_missing_record_stop(self):
+        self.assertStops("A person has to look", "prepare", FakeNexus(), RECORD="sent")
+        self.assertStops("upload record says", "prepare", FakeNexus(), RECORD="")
 
 
 class FinishTest(Base):
@@ -195,9 +234,17 @@ class FinishTest(Base):
         for result in ("success", "failure", "skipped", "cancelled"):
             with self.subTest(result=result):
                 site = FakeNexus([entry(5, "0.8.0")])
-                self.run_step("finish", site, ACTION_RESULT=result)
+                output = self.run_step("finish", site, ACTION_RESULT=result)
+                self.assertEqual(output, {"outcome": "sent", "file_id": "5"})
                 self.assertEqual([w[1] for w in site.writes], ["/mods/900/changelogs"])
-                self.assertStops("it was not published", "finish", FakeNexus(), ACTION_RESULT=result)
+                self.assertStops("may still appear", "finish", FakeNexus(), ACTION_RESULT=result)
+                self.assertEqual((self.dir / "output").read_text(), "outcome=unknown\n")
+
+    def test_a_listed_file_counts_as_sent_even_if_the_rest_fails(self):
+        site = FakeNexus([entry(5, "0.8.0")])
+        site.fail["/mods/900/changelogs?page=1&page_size=50"] = TimeoutError()
+        self.assertStops("no usable answer", "finish", site)
+        self.assertTrue((self.dir / "output").read_text().endswith("outcome=sent\nfile_id=5\n"))
 
     def test_changelog_is_added_once(self):
         site = FakeNexus([entry(5, "0.8.0")], changelogs=["0.8.0"])
