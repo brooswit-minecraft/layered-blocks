@@ -2,6 +2,7 @@ import contextlib
 import hashlib
 import io
 import json
+import re
 import tempfile
 import unittest
 import zipfile
@@ -98,7 +99,12 @@ class Base(unittest.TestCase):
 class SettingsTest(unittest.TestCase):
     def test_shipped_settings_keep_sending_off(self):
         settings = nr.read_settings(nr.SETTINGS_FILE.read_text())
-        self.assertEqual((settings["enabled"], settings["mod"]), (False, "1624"))
+        self.assertEqual((settings["enabled"], settings["mod"], settings["file"]), (False, "1624", "8682813"))
+
+    def test_the_unique_mod_id_is_this_page(self):
+        # Nexus's Unique Mod ID holds the game's number and then the page's.
+        unique, = re.findall(r"(?m)^nexus_unique_mod_id=(\d+)$", nr.SETTINGS_FILE.read_text())
+        self.assertEqual(int(unique) % 2 ** 32, 1624)
 
     def test_unclear_or_incomplete_settings_stop(self):
         for text in (OFF.replace("disabled", "yes"), OFF.replace("disabled", ""), OFF.replace("disabled", "enabled"),

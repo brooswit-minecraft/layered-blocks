@@ -97,9 +97,9 @@ One reviewed pull request per site, changing only `distribution.properties`:
 - **CurseForge**, only after its moderators approve the project: `curseforge_project_id` and
   `curseforge_project_slug` from the project's own page, and `curseforge_publishing=enabled`. 0.8.0 was
   uploaded there by hand, so first run the workflow with version 0.8.0 and `found` set to `sent`.
-- **Nexus:** `nexus_file_id` and `nexus_publishing=enabled`. The file ID is behind the "Advanced" option on
-  the mod page's Files tab. The numbers in the page's links (mod 1624, file 5898) are not it. A wrong ID stops
-  the run, because it has to belong to mod 1624.
+- **Nexus:** `nexus_publishing=enabled`. The IDs are already there: `nexus_file_id` is the API File ID behind
+  the "Advanced" option on the mod page's Files tab, not a number from the page's links (mod 1624, file 5898).
+  A wrong ID stops the run, because it has to belong to mod 1624.
 
 Merging that pull request sends nothing: it has no changelog fragment, so it makes no release. The next release
 is the first one offered. To send an existing version, run the workflow by hand on `main` with `send` on.

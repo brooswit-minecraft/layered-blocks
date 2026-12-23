@@ -10,7 +10,8 @@ AI rules apply in full from January 2, 2027.
 
 ## Published so far
 
-The page is [Layered Blocks, mod 1624](https://www.nexusmods.com/minecraft/mods/1624). Add a row for each later upload.
+The page is [Layered Blocks, mod 1624](https://www.nexusmods.com/minecraft/mods/1624). Its file
+has API File ID 8682813 under "Advanced" on the Files tab. Add a row for each later upload.
 
 | Version | Nexus file | GitHub jar's SHA-256 | Checked |
 | --- | --- | --- | --- |
