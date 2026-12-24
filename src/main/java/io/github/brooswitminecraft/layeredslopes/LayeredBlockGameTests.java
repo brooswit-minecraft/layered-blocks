@@ -10,6 +10,9 @@ import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.item.BucketItem;
+import net.minecraft.world.level.material.Fluids;
 import net.minecraft.world.item.context.BlockPlaceContext;
 import net.minecraft.world.item.context.UseOnContext;
 import net.minecraft.world.level.block.Block;
@@ -178,6 +181,52 @@ public final class LayeredBlockGameTests {
         helper.assertTrue(!thick.isPathfindable(PathComputationType.AIR),
                 "a layered block must never be air-pathfindable");
         helper.succeed();
+    }
+
+    /** Actual bucket and scheduled vanilla flow must never replace a layered cell. */
+    @GameTest(template = "flat_platform")
+    public static void fluidCannotWashAwayLayeredBlocks(GameTestHelper helper) {
+        var level = helper.getLevel();
+        BlockPos pos = new BlockPos(2, 2, 2);
+        BlockPos absolute = helper.absolutePos(pos);
+        var block = LayeredSlopesMod.LAYERED_STONE.get();
+        for (Anchor anchor : Anchor.values()) {
+            helper.setBlock(pos.below(), anchor == Anchor.FLOOR ? Blocks.STONE : Blocks.AIR);
+            helper.setBlock(pos.above(), anchor == Anchor.CEILING ? Blocks.STONE : Blocks.AIR);
+            for (int layers : new int[] {1, 7, 16}) {
+                BlockState before = block.defaultBlockState().setValue(LayeredBlock.LAYERS, layers)
+                        .setValue(LayeredBlock.ANCHOR, anchor);
+                helper.setBlock(pos, before);
+                helper.assertTrue(!((BucketItem) Items.WATER_BUCKET).emptyContents(null, level, absolute, null),
+                        "water bucket must not replace " + anchor + " layer " + layers);
+                helper.assertTrue(!((BucketItem) Items.LAVA_BUCKET).emptyContents(null, level, absolute, null),
+                        "lava bucket must not replace " + anchor + " layer " + layers);
+                helper.assertTrue(!before.canBeReplaced(Fluids.WATER) && !before.canBeReplaced(Fluids.LAVA),
+                        "fluid replacement overload must reject " + anchor + " layer " + layers);
+                helper.assertTrue(helper.getBlockState(pos).equals(before),
+                        "bucket interactions must preserve the full block state");
+            }
+        }
+        helper.setBlock(pos.below(), Blocks.STONE);
+        helper.setBlock(pos.above(), Blocks.AIR);
+        BlockState thin = block.defaultBlockState().setValue(LayeredBlock.LAYERS, 1);
+        helper.setBlock(pos, thin);
+        BlockPos source = pos.west();
+        helper.setBlock(source.below(), Blocks.STONE);
+        BlockPos control = source.north();
+        helper.setBlock(control.below(), Blocks.STONE);
+        helper.setBlock(control, Blocks.AIR);
+        helper.setBlock(source.south(), Blocks.STONE);
+        helper.setBlock(source.west(), Blocks.STONE);
+        helper.setBlock(source, Blocks.WATER);
+        // Real scheduled flow, not an artificial block replacement.
+        level.scheduleTick(helper.absolutePos(source), Fluids.WATER, 1);
+        helper.runAfterDelay(15, () -> {
+            helper.assertTrue(!level.getFluidState(helper.absolutePos(control)).isEmpty(),
+                    "ordinary nearby air must actually receive flowing water (positive control)");
+            helper.assertTrue(helper.getBlockState(pos).equals(thin), "advancing water must not wash away a thin floor layer");
+            helper.succeed();
+        });
     }
 
     /** Compatibility contract (MINECRAFT-499): the pre-split registry name must still resolve, now to this mod's block. */
