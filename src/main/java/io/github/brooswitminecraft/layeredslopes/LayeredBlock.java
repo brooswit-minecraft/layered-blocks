@@ -7,10 +7,15 @@ import com.mojang.serialization.MapCodec;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.context.BlockPlaceContext;
 import net.minecraft.world.level.BlockGetter;
+import net.minecraft.world.level.LevelAccessor;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.LiquidBlockContainer;
+import net.minecraft.world.level.material.Fluid;
+import net.minecraft.world.level.material.FluidState;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.StateDefinition;
 import net.minecraft.world.level.block.state.properties.EnumProperty;
@@ -44,7 +49,7 @@ import io.github.brooswitminecraft.layeredslopes.slanted.SlantedSlopesConfig;
  * count, or save-file format changes either way -- this only changes {@link #getShape}/{@link
  * #getCollisionShape}'s result (and the client's render model) for an existing state.
  */
-public class LayeredBlock extends Block {
+public class LayeredBlock extends Block implements LiquidBlockContainer {
     public static final MapCodec<LayeredBlock> CODEC = simpleCodec(LayeredBlock::new);
     public static final IntegerProperty LAYERS = IntegerProperty.create("layers", LayerMath.MIN_LAYERS, LayerMath.MAX_LAYERS);
     public static final EnumProperty<Anchor> ANCHOR = EnumProperty.create("anchor", Anchor.class);
@@ -229,6 +234,32 @@ public class LayeredBlock extends Block {
         }
         Direction growing = state.getValue(ANCHOR).isCeiling() ? Direction.DOWN : Direction.UP;
         return context.getClickedFace() == growing;
+    }
+
+    /**
+     * The inherited fluid-specific overload considers non-solid states replaceable, even when
+     * player placement refuses them. A thin layer is intentionally not a full solid cube,
+     * but it is real material, not a washable plant or replaceable empty cell.
+     */
+    @Override
+    protected boolean canBeReplaced(BlockState state, Fluid fluid) {
+        return false;
+    }
+
+    /**
+     * Vanilla's flowing-fluid hold check consults LiquidBlockContainer before its
+     * blocksMotion heuristic. Explicitly decline fluid insertion rather than faking
+     * full-cube collision/solidity or adding a waterlogged save property. This also
+     * protects against bucket and fluid engines using the container placement API.
+     */
+    @Override
+    public boolean canPlaceLiquid(Player player, BlockGetter level, BlockPos pos, BlockState state, Fluid fluid) {
+        return false;
+    }
+
+    @Override
+    public boolean placeLiquid(LevelAccessor level, BlockPos pos, BlockState state, FluidState fluid) {
+        return false;
     }
 
     @Override
