@@ -38,7 +38,21 @@ public final class AcceptanceServer {
             level.setBlock(new BlockPos(4, 100, 0),
                     LayeredSlopesMod.LAYERED_STONE.get().defaultBlockState()
                             .setValue(LayeredBlock.LAYERS, 4), 3);
-            player.teleportTo(1, 101, 0);
+            // A continuous snow hillside: several joined cells with varying
+            // heights and two-dimensional gradients, including uneven fans.
+            for (int x = 5; x <= 15; x++) {
+                for (int z = -4; z <= 4; z++) {
+                    level.setBlock(new BlockPos(x,99,z),Blocks.STONE.defaultBlockState(),3);
+                    if (x >= 6) {
+                        int h = Math.min(15, 2 + (x-6)*2 + Math.abs(z)/2);
+                        level.setBlock(new BlockPos(x,100,z),LayeredSlopesMod.LAYERED_SNOW_BLOCK.get()
+                                .defaultBlockState().setValue(LayeredBlock.LAYERS,h),3);
+                    }
+                }
+            }
+            player.getAbilities().flying = true;
+            player.onUpdateAbilities();
+            player.connection.teleport(4.9, 101.2, 0.5, -90f, 24f);
             // The client (AcceptanceClient) stops itself as soon as it has sampled the tint,
             // which can happen well before any later tick count here -- so this is logged once
             // the fixture is in place, not gated behind a tick count the client might outrace.

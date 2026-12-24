@@ -22,14 +22,19 @@ import subprocess
 import time
 
 root = Path(__file__).resolve().parents[2]
+port = int(os.environ.get('LAYERED_ACCEPTANCE_PORT', '25565'))
+if not 1024 <= port <= 65535:
+    raise ValueError('invalid disposable server port')
 server = root / 'run-acceptance-server'
 client = root / 'run-acceptance-client'
 # Refuse to reuse a world/profile, including any prior failed attempt's state.
 for path in (server, client):
     path.mkdir(exist_ok=False)
 (server / 'eula.txt').write_text('eula=true\n')
+(server / 'config').mkdir()
+(server / 'config/layeredslopes-server.toml').write_text('enableSlantedSlopes = true\ncollisionGridSize = 3\n')
 (server / 'server.properties').write_text(
-    'server-ip=127.0.0.1\nserver-port=25565\nonline-mode=false\nenforce-secure-profile=false\n'
+    f'server-ip=127.0.0.1\nserver-port={port}\nonline-mode=false\nenforce-secure-profile=false\n'
     'level-name=acceptance-disposable\nlevel-type=minecraft:flat\ngamemode=creative\n'
     'spawn-protection=0\nview-distance=4\nsimulation-distance=4\nmax-players=1\n')
 (client / 'options.txt').write_text(
@@ -59,7 +64,7 @@ try:
     else:
         raise RuntimeError('server startup timeout')
 
-    client_process = start(':runClient', 'client-acceptance-client.log', '-PquickPlayMp=127.0.0.1:25565')
+    client_process = start(':runClient', 'client-acceptance-client.log', f'-PquickPlayMp=127.0.0.1:{port}')
     deadline = time.monotonic() + 600
     while client_process.poll() is None and time.monotonic() < deadline:
         if (client / 'client-acceptance-failure.txt').exists():

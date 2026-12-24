@@ -15,12 +15,14 @@ import net.minecraft.util.RandomSource;
 import net.minecraft.world.level.BlockAndTintGetter;
 import net.minecraft.world.level.block.state.BlockState;
 import net.neoforged.neoforge.client.model.BakedModelWrapper;
+import net.neoforged.neoforge.common.util.TriState;
 import net.neoforged.neoforge.client.model.data.ModelData;
 import net.neoforged.neoforge.client.model.pipeline.QuadBakingVertexConsumer;
 
 import io.github.brooswitminecraft.layeredslopes.Anchor;
 import io.github.brooswitminecraft.layeredslopes.LayeredBlock;
 import io.github.brooswitminecraft.layeredslopes.slanted.SlantedLayeredGeometry.Corner;
+import io.github.brooswitminecraft.layeredslopes.slanted.CapLighting.Normal;
 
 /**
  * MINECRAFT-625: a delegating {@link BakedModel} wrapper that, once {@link
@@ -29,7 +31,7 @@ import io.github.brooswitminecraft.layeredslopes.slanted.SlantedLayeredGeometry.
  * from this cell's shared corner heights (see {@link CornerHeights}/{@link
  * SlantedLayeredGeometry}) instead of the stock flat per-layer-count faces. Every other face
  * (the one that stays flat either way -- the underside of a floor cell, or the top of a ceiling
- * one) and every other aspect of the model (particle icon, AO, transforms, overrides...) is
+ * one) and every other aspect of the model (particle icon, transforms, overrides...) is
  * delegated unchanged to the original baked model, so this never needs new texture assets.
  *
  * <p>This is the "model-data" render hook the MINECRAFT-625 brief anticipated as the seam for
@@ -70,7 +72,7 @@ import io.github.brooswitminecraft.layeredslopes.slanted.SlantedLayeredGeometry.
  * overlay texture has transparent pixels; in the solid layer they render black") when it set
  * {@code render_type} in the first place. {@link BakedModelWrapper} delegates every method
  * (including {@code getRenderTypes}, {@code getRenderPasses}, and the {@code TriState} AO
- * overload) to {@link #originalModel} by default, so only the two methods actually being changed
+ * overload) to {@link #originalModel} by default, so only the geometry, model-data and lighting methods actually being changed
  * need overriding here, and no future NeoForge-added {@code BakedModel} method can be silently
  * missed the same way again.
  */
@@ -85,7 +87,21 @@ public final class SlantedLayeredBakedModel extends BakedModelWrapper<BakedModel
             return modelData;
         }
         CornerHeights.ResolvedCorners corners = block.resolvedCorners(state, level, pos);
-        return ModelData.builder().with(SlantedCornersProperty.CORNERS, corners).build();
+        boolean ceiling = state.getValue(LayeredBlock.ANCHOR) == Anchor.CEILING;
+        CapLighting light = lighting(level, pos, corners, ceiling);
+        return ModelData.builder().with(SlantedCornersProperty.CORNERS, corners)
+                .with(SlantedCornersProperty.LIGHTING, light).build();
+    }
+
+    @Override
+    public TriState useAmbientOcclusion(BlockState state, ModelData data, RenderType renderType) {
+        // Directional flat-light mode shares one vanilla packed block/sky light
+        // for all eight cap triangles. The AO path can choose a different
+        // sample cell for an individual triangle whose Y bounds happen to
+        // be flat against the block boundary, even with quad AO disabled.
+        // Keep vanilla's AO behavior for the original unslanted model.
+        return data.get(SlantedCornersProperty.LIGHTING) != null
+                ? TriState.FALSE : originalModel.useAmbientOcclusion(state, data, renderType);
     }
 
     @Override
@@ -117,7 +133,7 @@ public final class SlantedLayeredBakedModel extends BakedModelWrapper<BakedModel
             // for.
             case DELEGATE_NULL -> unreplacedNullBucketQuads(state, rand, data, renderType, ceiling);
             case DELEGATE_FLAT, DELEGATE_OTHER -> originalModel.getQuads(state, side, rand, data, renderType);
-            case GENERATED_CAP -> capQuads(state, rand, corners, ceiling, renderType);
+            case GENERATED_CAP -> capQuads(state, rand, corners, ceiling, renderType, data.get(SlantedCornersProperty.LIGHTING));
             case GENERATED_SIDE -> sideQuads(state, rand, corners, ceiling, side, renderType);
         };
     }
@@ -174,6 +190,92 @@ public final class SlantedLayeredBakedModel extends BakedModelWrapper<BakedModel
             }
             return DELEGATE_OTHER;
         }
+    }
+
+    /**
+     * Sample the four actual column surfaces around a WORLD corner. Derive
+     * the reference cell from the shared vertex's world height, not the
+     * rendering cell, so both cells (including vertical seams) obtain the
+     * same normal. Inspect only the neighbouring columns and +/- 1 Y;
+     * never force chunk loads. Missing air uses the shared surface itself.
+     */
+    private static Normal cornerNormal(SurfaceSamples samples, BlockPos pos,
+            Corner corner, CornerHeights.ResolvedCorners corners, boolean ceiling) {
+        int x = pos.getX() + (int)cornerX(corner);
+        int z = pos.getZ() + (int)cornerZ(corner);
+        double y = pos.getY() + (double)cornerY(corner, corners, ceiling);
+        int reference = (int)Math.floor(y + (ceiling ? 1e-5 : -1e-5));
+        return Normal.gradient(
+                samples.near(x-1,z-1,reference,y),
+                samples.near(x,  z-1,reference,y),
+                samples.near(x-1,z,  reference,y),
+                samples.near(x,  z,  reference,y), ceiling);
+    }
+
+    /** Cache the small 3x3x5 neighbourhood once per model-data request. */
+    private static final class SurfaceSamples {
+        private final BlockAndTintGetter level;
+        private final BlockPos origin;
+        private final Anchor anchor;
+        private final double[] values = new double[45];
+        private final byte[] kinds = new byte[45]; // zero unread, 1 no surface, 2 solid, 3 layer
+
+        SurfaceSamples(BlockAndTintGetter level, BlockPos origin, boolean ceiling) {
+            this.level = level;
+            this.origin = origin;
+            this.anchor = ceiling ? Anchor.CEILING : Anchor.FLOOR;
+        }
+
+        double near(int x, int z, int reference, double y) {
+            double best = y;
+            double bestDistance = Double.POSITIVE_INFINITY;
+            boolean bestLayered = false;
+            for (int dy = -1; dy <= 1; dy++) {
+                int sy = reference + dy;
+                if (sy < level.getMinBuildHeight() || sy >= level.getMaxBuildHeight()) continue;
+                int index = ((sy-origin.getY()+2)*3 + (x-origin.getX()+1))*3 + z-origin.getZ()+1;
+                if (kinds[index] == 0) read(index,new BlockPos(x,sy,z));
+                if (kinds[index] == 1) continue;
+                boolean layered = kinds[index] == 3;
+                double surface = values[index];
+                double distance = Math.abs(surface-y);
+                if (distance > 1.0) continue;
+                if (distance < bestDistance || (distance == bestDistance && layered && !bestLayered)) {
+                    best = surface;
+                    bestDistance = distance;
+                    bestLayered = layered;
+                }
+            }
+            return best;
+        }
+
+        private void read(int index, BlockPos sample) {
+            kinds[index] = 1;
+            BlockState nearby = CornerHeights.resolveLoadedState(level,sample);
+            if (nearby == null) return;
+            if (nearby.getBlock() instanceof LayeredBlock) {
+                if (nearby.getValue(LayeredBlock.ANCHOR) != anchor) return;
+                double height = nearby.getValue(LayeredBlock.LAYERS)/16.0;
+                values[index] = sample.getY() + (anchor.isCeiling() ? 1.0-height : height);
+                kinds[index] = 3;
+            } else if (nearby.isCollisionShapeFullBlock(level,sample)) {
+                values[index] = sample.getY() + (anchor.isCeiling() ? 0.0 : 1.0);
+                kinds[index] = 2;
+            }
+        }
+    }
+
+    private static CapLighting lighting(BlockAndTintGetter level, BlockPos pos,
+            CornerHeights.ResolvedCorners corners, boolean ceiling) {
+        Direction direction = ceiling ? Direction.DOWN : Direction.UP;
+        float flat = level.getShade(direction, true);
+        float unshaded = level.getShade(direction, false);
+        SurfaceSamples samples = new SurfaceSamples(level,pos,ceiling);
+        return CapLighting.fromCorners(cornerNormal(samples,pos,Corner.NW,corners,ceiling),
+                cornerNormal(samples,pos,Corner.NE,corners,ceiling),
+                cornerNormal(samples,pos,Corner.SW,corners,ceiling),
+                cornerNormal(samples,pos,Corner.SE,corners,ceiling), ceiling,
+                n -> CapLighting.color(flat,level.getShade(n.x(),n.y(),n.z(),true),unshaded));
     }
 
     /** y in [0,1] (block-local fraction) for this corner, under {@code ceiling}'s mirrored mapping. */
@@ -274,7 +376,7 @@ public final class SlantedLayeredBakedModel extends BakedModelWrapper<BakedModel
      * quad and for the side walls.
      */
     private List<BakedQuad> capQuads(BlockState state, RandomSource rand, CornerHeights.ResolvedCorners corners,
-            boolean ceiling, @Nullable RenderType renderType) {
+            boolean ceiling, @Nullable RenderType renderType, @Nullable CapLighting light) {
         Direction capFace = ceiling ? Direction.DOWN : Direction.UP;
         List<BakedQuad> references = referenceQuads(state, rand, capFace);
         BakedQuad reference = references.isEmpty() ? null : references.get(0);
@@ -294,15 +396,28 @@ public final class SlantedLayeredBakedModel extends BakedModelWrapper<BakedModel
             consumer.setDirection(capFace);
             consumer.setSprite(sprite);
             consumer.setTintIndex(tintIndex);
-            consumer.setShade(true);
-            consumer.setHasAmbientOcclusion(true);
-            // A triangle, not a quad: the 4th vertex duplicates the 3rd, degenerating this
-            // BakedQuad's second implicit triangle (0,2,3) to zero area so only the real
-            // triangle (center, a, b) actually renders.
-            for (float[] v : new float[][] {center, a, b, b}) {
-                consumer.addVertex(v[0], v[1], v[2]).setColor(255, 255, 255, 255)
-                        .setUv(sprite.getU(v[0]), sprite.getV(v[2]))
-                        .setNormal(0f, ceiling ? -1f : 1f, 0f);
+            // Vanilla AO assigns the four rectangular face-corner light values to
+            // vertex indices, not arbitrary triangle positions. The fan duplicates
+            // a vertex and shares its center across 8 different bounds; that made
+            // one physical point receive 8 different lighting values. Apply one
+            // continuous per-vertex diffuse color instead, keeping the vanilla
+            // lightmap, sky/torch illumination, biome tint and sprite unchanged.
+            consumer.setShade(light == null);
+            consumer.setHasAmbientOcclusion(false);
+            CapLighting.Vertex fallback = new CapLighting.Vertex(new Normal(0f,ceiling ? -1f : 1f,0f),255);
+            CapLighting.Vertex c = light == null ? fallback : light.center();
+            CapLighting.Vertex va = light == null ? fallback : light.perimeter()[i];
+            CapLighting.Vertex vb = light == null ? fallback : light.perimeter()[(i+1)%perimeter.length];
+            float[][] positions = {center,a,b,b};
+            CapLighting.Vertex[] lights = {c,va,vb,vb};
+            for (int v = 0; v < 4; v++) {
+                float[] point = positions[v];
+                CapLighting.Vertex vertexLight = lights[v];
+                Normal n = vertexLight.normal();
+                int shade = vertexLight.shade();
+                consumer.addVertex(point[0], point[1], point[2]).setColor(shade,shade,shade,255)
+                        .setUv(sprite.getU(point[0]), sprite.getV(point[2]))
+                        .setNormal(n.x(),n.y(),n.z());
             }
             quads.add(consumer.bakeQuad());
         }
@@ -413,7 +528,7 @@ public final class SlantedLayeredBakedModel extends BakedModelWrapper<BakedModel
         consumer.setSprite(sprite);
         consumer.setTintIndex(tintIndex);
         consumer.setShade(true);
-        consumer.setHasAmbientOcclusion(true);
+        consumer.setHasAmbientOcclusion(false);
         float[][] vertices = {
             {leftX, flatY, leftZ, 0f, 1f},
             {rightX, flatY, rightZ, 1f, 1f},
