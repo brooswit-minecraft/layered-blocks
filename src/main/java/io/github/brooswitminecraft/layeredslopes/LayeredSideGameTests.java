@@ -68,10 +68,19 @@ public final class LayeredSideGameTests {
         return helper.absolutePos(new BlockPos(1, 2, 1));
     }
 
-    /** Empties the two upper floors of the test's room. */
+    /** Empties the test's room, of which the lowest cells are at 1. What was its floor goes too. */
     private static void clear(GameTestHelper helper) {
         for (BlockPos cell : BlockPos.betweenClosed(new BlockPos(0, 1, 0), new BlockPos(2, 3, 2))) {
             helper.getLevel().setBlock(helper.absolutePos(cell), AIR, QUIET);
+        }
+    }
+
+    /** Puts stone under the room's middle and the four cells beside it, so that layers land and fluids spread at 1. */
+    private static void ground(GameTestHelper helper) {
+        BlockPos middle = helper.absolutePos(new BlockPos(1, 0, 1));
+        helper.getLevel().setBlock(middle, STONE, QUIET);
+        for (Direction side : Direction.Plane.HORIZONTAL) {
+            helper.getLevel().setBlock(middle.relative(side), STONE, QUIET);
         }
     }
 
@@ -266,6 +275,7 @@ public final class LayeredSideGameTests {
     public static void withoutTheirWallLayersFallInFullNumber(GameTestHelper helper) {
         ServerLevel level = helper.getLevel();
         BlockPos pos = center(helper);
+        ground(helper);
         for (Direction support : Direction.Plane.HORIZONTAL) {
             BlockPos wallPos = pos.relative(support);
             for (LayeredBlock material : materials()) {
@@ -320,6 +330,7 @@ public final class LayeredSideGameTests {
         BlockPos pillar = center(helper);
         LayeredBlock dirt = LayeredSlopesMod.LAYERED_DIRT.get();
         clear(helper);
+        ground(helper);
         level.setBlock(pillar, STONE, QUIET);
         int layers = 3;
         for (Direction side : Direction.Plane.HORIZONTAL) {
@@ -400,6 +411,7 @@ public final class LayeredSideGameTests {
         BlockPos source = helper.absolutePos(new BlockPos(1, 1, 1));
         List<Direction> sides = Direction.Plane.HORIZONTAL.stream().toList();
         clear(helper);
+        ground(helper);
         // The corners and the cells behind the four sides, which lie just outside the test's room.
         BlockState[] outside = new BlockState[4];
         BlockState[] around = new BlockState[4];
@@ -518,7 +530,7 @@ public final class LayeredSideGameTests {
                 }
             }
         }
-        helper.assertTrue(old == 73, "expected the 73 materials of before, found " + old);
+        helper.assertTrue(old == 74, "expected the 74 materials of before, found " + old);
         helper.succeed();
     }
 
