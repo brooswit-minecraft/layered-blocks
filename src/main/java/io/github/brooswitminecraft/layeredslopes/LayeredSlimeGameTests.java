@@ -82,7 +82,7 @@ public final class LayeredSlimeGameTests {
     }
 
     /** Drops a pig from eight blocks at one block a tick onto a three by three patch of {@code surface}. */
-    private static Pig land(GameTestHelper helper, BlockState surface, boolean sneaking) {
+    static Pig land(GameTestHelper helper, BlockState surface, boolean sneaking) {
         ServerLevel level = helper.getLevel();
         BlockPos pos = helper.absolutePos(new BlockPos(1, 2, 1));
         for (BlockPos cell : BlockPos.betweenClosed(pos.offset(-1, 0, -1), pos.offset(1, 0, 1))) {
