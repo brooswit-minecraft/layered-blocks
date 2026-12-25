@@ -25,11 +25,20 @@ base {
     archivesName = mod_id
 }
 
+// A mod of its own that exists only for the GameTest server (src/secondMod): it registers a layered
+// material under its own id and depends on this one, the way any other mod would. Never in the jar and
+// never in the client, server or data runs.
+sourceSets {
+    secondMod
+}
+
 // Mojang ships Java 21 to end users in 1.21.1, so mods target Java 21.
 java.toolchain.languageVersion = JavaLanguageVersion.of(21)
 
 neoForge {
     version = project.neo_version
+
+    addModdingDependenciesTo(sourceSets.secondMod)
 
     parchment {
         mappingsVersion = project.parchment_mappings_version
@@ -56,7 +65,7 @@ neoForge {
 
         gameTestServer {
             type = "gameTestServer"
-            systemProperty 'neoforge.enabledGameTestNamespaces', project.mod_id
+            systemProperty 'neoforge.enabledGameTestNamespaces', "${project.mod_id},layeredsecondmod"
         }
 
         data {
@@ -74,7 +83,19 @@ neoForge {
         "${mod_id}" {
             sourceSet(sourceSets.main)
         }
+        layeredsecondmod {
+            sourceSet(sourceSets.secondMod)
+        }
     }
+
+    def onlyThisMod = [mods.getByName(mod_id)]
+    runs.matching { it.name != 'gameTestServer' }.configureEach {
+        loadedMods = onlyThisMod
+    }
+}
+
+tasks.matching { it.name == 'runGameTestServer' }.configureEach {
+    dependsOn sourceSets.secondMod.classesTaskName
 }
 
 // MINECRAFT-626 round 6 (John's "durable, enforceable no-boot regression" requirement): the
@@ -91,6 +112,7 @@ sourceSets.test {
 }
 
 dependencies {
+    secondModImplementation sourceSets.main.output
     testImplementation platform("org.junit:junit-bom:5.11.4")
     testImplementation "org.junit.jupiter:junit-jupiter"
     testRuntimeOnly "org.junit.platform:junit-platform-launcher"

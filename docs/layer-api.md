@@ -41,7 +41,9 @@ On the server thread, with a `ServerLevel`:
   ceiling if that is all that holds it.
 - `LayeredCells.addLayer(level, pos, material, anchor)`: one layer thicker, or a first layer in air where
   it would stay put.
-- `canTakeLayer` and `canAddLayer`: the same question without changing anything.
+- `LayeredCells.moveLayer(level, from, to, material, anchor)`: one layer from one cell to another. Both
+  cells change or neither does.
+- `canTakeLayer`, `canAddLayer` and `canMoveLayer`: the same question without changing anything.
 
 Each returns `true` only if exactly one layer moved, and otherwise changes nothing. Spend or hand out
 material only on `true`. Asking first is not a reservation: something else may take the layer in between,
@@ -51,5 +53,20 @@ Every other property is kept, and an ordinary block passes on the ones both bloc
 `snowy`. Adding never spills into the next cell; when a stack is full, call again for the cell above it
 (floor) or below it (ceiling). It never replaces another block, plants, snow and water included.
 
-To move a layer from one cell to another, check `canAddLayer` for the target, take, then add, all in one
-tick.
+Use `moveLayer` to carry a layer between cells, never a take followed by an add. When the last layer of a
+stack is what the target rests on or hangs from, `canAddLayer` says yes, the take removes that support,
+and the add then fails: one layer lost. `moveLayer` judges the target as it will be without the layer,
+and puts the first cell back if the second one refuses to change.
+
+When the other side isn't a layer (gas, an item, a counter), do the step that can fail last:
+
+- **From a layer into something else:** make sure there is room for it first, then call `takeLayer`, and
+  hand out the material only on `true`. Don't take first and plan to put the layer back with `addLayer`.
+- **From something else into a layer:** call `addLayer` first, and spend the material only on `true`.
+
+## What you may touch
+
+The calls protect nothing. Every material in the map counts, and bedrock is one of them. Before you take
+from a block, apply your own rules for blocks that can't be broken, claimed land and players' builds. A
+negative `state.getDestroySpeed(level, pos)` is how the game marks unbreakable blocks, and it is negative
+for bedrock layers too.
