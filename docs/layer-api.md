@@ -39,9 +39,11 @@ It needs a blockstate over `support` (`north`, `east`, `south`, `west`: from the
 `layers`, and 16 models. Nothing else has to be listed. Its item, name and drops are the layered block's.
 The same item places it when a player clicks the side of a wall.
 
-Wall layers start only on a full, solid wall face next to air, and they are always flat. If the wall goes,
-they turn into the same number of floor or ceiling layers in their cell, which then settle or fall. Fluids
-and other blocks don't replace them.
+Wall layers start only on a full, solid wall face next to air, and they are always flat. If the wall goes, or
+something without such a face takes its place (a fence, a ladder, a slab), they turn into the same number of
+floor or ceiling layers in their cell, which then settle or fall. One thing may be thinner than a full wall:
+anything `LayeredMaterials.formOf` knows, so taking a layer from a wall doesn't strip its coat. Fluids and
+other blocks don't replace them.
 
 A mod that moves fluids without asking the block in the way (`canBeReplaced`, `LiquidBlockContainer`) has
 to be told about `LayeredSideBlock` as well as `LayeredBlock`: neither class extends the other.
@@ -53,7 +55,8 @@ to be told about `LayeredSideBlock` as well as `LayeredBlock`: neither class ext
 - `LayeredMaterials.fullBlockOf(LayeredBlock)`: the ordinary block of that material, if there is one.
 - `LayeredMaterials.sideOf(LayeredBlock)`: the block for that material on walls, if any mod registered one.
 
-The first two find nothing before a world's data is loaded.
+The first two find nothing before a world's data is loaded. `sideOf` works once all blocks are registered,
+from common setup on.
 
 ## Move one layer
 

@@ -275,6 +275,7 @@ public class LayeredSlopesMod {
         LayeredSlopesAttachments.register(modEventBus);
         modEventBus.addListener(this::addCreative);
         modEventBus.addListener(this::registerDataMaps);
+        modEventBus.addListener(LayeredMaterials::onCommonSetup);
         // MINECRAFT-625: opt-in switch for in-place slanted reshaping of the blocks above.
         // Must be SERVER (not COMMON): NeoForge's ConfigSync only transmits SERVER-type configs
         // to connecting clients, so this is the only registration that keeps a dedicated client's

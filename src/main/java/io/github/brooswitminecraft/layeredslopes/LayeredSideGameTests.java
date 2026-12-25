@@ -9,6 +9,7 @@ import net.minecraft.core.Direction;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.gametest.framework.GameTestSequence;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.NbtOps;
 import net.minecraft.server.level.ServerLevel;
@@ -19,6 +20,7 @@ import net.minecraft.world.item.BucketItem;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.enchantment.Enchantments;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
@@ -26,6 +28,7 @@ import net.minecraft.world.level.block.Mirror;
 import net.minecraft.world.level.block.Rotation;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.Property;
+import net.minecraft.world.level.levelgen.structure.BoundingBox;
 import net.minecraft.world.level.material.Fluid;
 import net.minecraft.world.level.material.Fluids;
 import net.minecraft.world.level.pathfinder.PathComputationType;
@@ -281,9 +284,10 @@ public final class LayeredSideGameTests {
             for (LayeredBlock material : materials()) {
                 for (int layers : THICKNESSES) {
                     BlockState onWall = wall(material, support, layers);
-                    // Something is still there: they stay, also when the wall is worn or swapped.
+                    // A wall is still there: they stay, also when it is swapped or worn down to one layer.
                     clear(helper);
-                    for (BlockState still : new BlockState[] {STONE, Blocks.STONE_SLAB.defaultBlockState(), flat(material, Anchor.FLOOR, 1)}) {
+                    for (BlockState still : new BlockState[] {STONE, Blocks.GLASS.defaultBlockState(), flat(material, Anchor.FLOOR, 1),
+                            flat(material, Anchor.CEILING, 1)}) {
                         level.setBlock(wallPos, still, QUIET);
                         settle(level, pos, onWall);
                         helper.assertTrue(level.getBlockState(pos) == onWall, still + " should still hold " + onWall);
@@ -355,6 +359,142 @@ public final class LayeredSideGameTests {
             clear(helper);
             helper.succeed();
         });
+    }
+
+    /** A wall replaced by something that is no wall, with the neighbor updates that really happen then. */
+    @GameTest(template = "flat_platform")
+    public static void whatIsNoWallHoldsNoLayers(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        BlockPos pos = center(helper);
+        clear(helper);
+        level.setBlock(pos.below(), STONE, QUIET);
+        for (Direction support : Direction.Plane.HORIZONTAL) {
+            BlockPos wallPos = pos.relative(support);
+            for (LayeredBlock material : materials()) {
+                for (int layers : THICKNESSES) {
+                    BlockState onWall = wall(material, support, layers);
+                    for (BlockState noWall : new BlockState[] {Blocks.OAK_FENCE.defaultBlockState(), Blocks.LADDER.defaultBlockState(),
+                            Blocks.TORCH.defaultBlockState(), Blocks.GLASS_PANE.defaultBlockState(), Blocks.STONE_SLAB.defaultBlockState()}) {
+                        replaceWall(level, pos, onWall, wallPos, noWall);
+                        helper.assertTrue(level.getBlockTicks().hasScheduledTick(pos, onWall.getBlock()),
+                                noWall + " in the wall's place left " + onWall + " hanging");
+                        refuses(helper, level, pos, material, support, "a layer held by " + noWall);
+                        onWall.tick(level, pos, level.random);
+                        helper.assertTrue(level.getBlockState(pos) == flat(material, Anchor.FLOOR, layers),
+                                onWall + " beside " + noWall + " became " + level.getBlockState(pos));
+                    }
+                    // Still a wall, or a wall of layers that has been worn.
+                    for (BlockState stillWall : new BlockState[] {Blocks.GLASS.defaultBlockState(), Blocks.DIRT_PATH.defaultBlockState(),
+                            flat(material, Anchor.FLOOR, 1), flat(material, Anchor.CEILING, 1), wall(material, support.getOpposite(), 15)}) {
+                        replaceWall(level, pos, onWall, wallPos, stillWall);
+                        helper.assertFalse(level.getBlockTicks().hasScheduledTick(pos, onWall.getBlock()),
+                                stillWall + " should hold " + onWall);
+                        onWall.tick(level, pos, level.random);
+                        helper.assertTrue(level.getBlockState(pos) == onWall, stillWall + " let go of " + onWall);
+                    }
+                }
+            }
+            level.setBlock(wallPos, AIR, QUIET);
+        }
+        clear(helper);
+        helper.succeed();
+    }
+
+    private static void replaceWall(ServerLevel level, BlockPos pos, BlockState onWall, BlockPos wallPos, BlockState by) {
+        level.setBlock(wallPos, STONE, QUIET);
+        level.setBlock(pos, onWall, QUIET);
+        level.getBlockTicks().clearArea(new BoundingBox(pos));
+        level.setBlock(wallPos, by, Block.UPDATE_ALL);
+    }
+
+    // ---- Across a chunk border ----
+
+    /**
+     * Layers at the edge of a loaded chunk, their wall in the next one, far away from every other test.
+     * {@code near} is the chunk to keep loaded: then the layers' chunk is only just loaded, without
+     * ticking, and the wall's isn't.
+     */
+    private record Seam(ServerLevel level, ChunkPos near, BlockPos cell, BlockPos wall) {
+        static final int LAYERS = 5;
+
+        static Seam at(GameTestHelper helper, int chunksAway) {
+            BlockPos origin = helper.absolutePos(BlockPos.ZERO);
+            ChunkPos home = new ChunkPos(origin);
+            ChunkPos near = new ChunkPos(home.x + chunksAway, home.z);
+            BlockPos cell = new BlockPos(new ChunkPos(near.x + 2, near.z).getMaxBlockX(), origin.getY() + 1, near.getMiddleBlockZ());
+            return new Seam(helper.getLevel(), near, cell, cell.east());
+        }
+
+        void keepLoaded(ChunkPos chunk, boolean loaded) {
+            level.setChunkForced(chunk.x, chunk.z, loaded);
+        }
+
+        BlockState onWall() {
+            return wall(LayeredSlopesMod.LAYERED_DIRT.get(), Direction.EAST, LAYERS);
+        }
+
+        void build() {
+            keepLoaded(near, true);
+            level.setBlock(cell.below(), STONE, QUIET);
+            level.setBlock(wall, STONE, QUIET);
+            level.setBlock(cell, onWall(), QUIET);
+        }
+
+        boolean willLookAgain() {
+            return level.getBlockTicks().hasScheduledTick(cell, onWall().getBlock());
+        }
+
+        /** Loads the wall's chunk, and so lets the layers' chunk tick, and waits for them to come down. */
+        void comeBackAndSettle(GameTestHelper helper, GameTestSequence sequence) {
+            sequence.thenExecute(() -> keepLoaded(new ChunkPos(wall), true))
+                    .thenWaitUntil(() -> helper.assertTrue(level.isLoaded(cell) && level.getBlockState(cell)
+                                    == flat(LayeredSlopesMod.LAYERED_DIRT.get(), Anchor.FLOOR, LAYERS),
+                            "layers without a wall stayed as they were after their wall's chunk came back"))
+                    .thenExecute(() -> {
+                        for (BlockPos used : List.of(cell, cell.below(), wall)) {
+                            level.setBlock(used, AIR, QUIET);
+                        }
+                        keepLoaded(near, false);
+                        keepLoaded(new ChunkPos(wall), false);
+                    }).thenSucceed();
+        }
+    }
+
+    /** The check itself comes while the wall's chunk is away: it loads nothing, and isn't lost. */
+    @GameTest(template = "flat_platform", timeoutTicks = 1200)
+    public static void layersLookAgainForAWallWhoseChunkIsAway(GameTestHelper helper) {
+        Seam seam = Seam.at(helper, 64);
+        ServerLevel level = seam.level();
+        seam.build();
+        level.setBlock(seam.wall(), AIR, QUIET);
+        GameTestSequence sequence = helper.startSequence()
+                .thenWaitUntil(() -> helper.assertTrue(level.isLoaded(seam.cell()) && !level.isLoaded(seam.wall()),
+                        "the wall's chunk should unload and the layers' chunk stay"))
+                .thenExecute(() -> {
+                    helper.assertFalse(seam.willLookAgain(), "control: nothing should be scheduled yet");
+                    seam.onWall().tick(level, seam.cell(), level.random);
+                    helper.assertTrue(level.getBlockState(seam.cell()) == seam.onWall(), "layers changed without knowing about their wall");
+                    helper.assertFalse(level.isLoaded(seam.wall()), "looking for the wall loaded its chunk");
+                    helper.assertTrue(seam.willLookAgain(), "the check was dropped because the wall's chunk is away");
+                });
+        seam.comeBackAndSettle(helper, sequence);
+    }
+
+    /** The wall breaks, and both chunks unload before the layers have had their tick. */
+    @GameTest(template = "flat_platform", timeoutTicks = 1200)
+    public static void layersSettleWhenBothChunksUnloadedRightAfterTheWallBroke(GameTestHelper helper) {
+        Seam seam = Seam.at(helper, 96);
+        ServerLevel level = seam.level();
+        seam.build();
+        level.setBlock(seam.wall(), AIR, Block.UPDATE_ALL);
+        helper.assertTrue(level.getBlockState(seam.cell()) == seam.onWall() && seam.willLookAgain(),
+                "the broken wall should make its layers look");
+        GameTestSequence sequence = helper.startSequence()
+                .thenExecute(() -> seam.keepLoaded(seam.near(), false))
+                .thenWaitUntil(() -> helper.assertTrue(!level.isLoaded(seam.cell()) && !level.isLoaded(seam.wall()),
+                        "both chunks should unload"))
+                .thenIdle(20);
+        seam.comeBackAndSettle(helper, sequence);
     }
 
     // ---- Fluids ----

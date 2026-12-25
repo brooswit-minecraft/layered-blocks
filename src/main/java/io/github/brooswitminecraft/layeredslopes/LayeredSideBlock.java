@@ -42,9 +42,9 @@ import net.minecraft.world.phys.shapes.VoxelShape;
  * layered block. A material has a wall form once such a block is registered for it, by any mod (see
  * {@link LayeredMaterials#sideOf}).
  *
- * <p>Layers start only on a full, solid wall face next to air. They stay while something that can't be
- * replaced is still there, so a wall that is worn thinner keeps its layers. Without a wall they turn into
- * the same number of floor or ceiling layers in the same cell, which then settle or fall as usual.
+ * <p>Layers start only on a full, solid wall face next to air, and stay while there is one. Only a wall of
+ * layers may be worn thinner behind them ({@link #isHeldBy}). Without a wall they turn into the same number
+ * of floor or ceiling layers in the same cell, which then settle or fall as usual.
  *
  * <p>Slopes don't apply: wall layers are always flat, and a floor or ceiling layer beside them keeps the
  * shape it would have beside air (or beside a full block, at sixteen layers).
@@ -55,6 +55,9 @@ public class LayeredSideBlock extends Block implements LiquidBlockContainer {
     public static final IntegerProperty LAYERS = LayeredBlock.LAYERS;
     /** From this cell to the wall. */
     public static final DirectionProperty SUPPORT = DirectionProperty.create("support", Direction.Plane.HORIZONTAL);
+
+    /** How long to wait before looking again at a wall whose chunk isn't loaded. */
+    private static final int LOOK_AGAIN_TICKS = 20;
 
     private static final Map<Direction, VoxelShape[]> SHAPES = buildShapes();
 
@@ -92,12 +95,17 @@ public class LayeredSideBlock extends Block implements LiquidBlockContainer {
 
     /** Whether layers may start on this wall. {@code support} points from the layers to the wall. */
     static boolean canStartOn(BlockGetter level, BlockPos wallPos, BlockState wall, Direction support) {
-        return isHeldBy(wall) && wall.isFaceSturdy(level, wallPos, support.getOpposite());
+        return !wall.canBeReplaced() && wall.isFaceSturdy(level, wallPos, support.getOpposite());
     }
 
-    /** Whether layers that are already there stay. Air, fluids, fire, snow and small plants hold nothing. */
-    static boolean isHeldBy(BlockState wall) {
-        return !wall.canBeReplaced();
+    /**
+     * Whether layers that are already there stay: on whatever they could start on, and on a wall of a layered
+     * material ({@link LayeredMaterials#formOf}) however thin it has become, because taking a layer from a wall
+     * mustn't strip its coat. A fence, a ladder, a torch or a slab in the wall's place holds nothing.
+     */
+    static boolean isHeldBy(BlockGetter level, BlockPos wallPos, BlockState wall, Direction support) {
+        return canStartOn(level, wallPos, wall, support)
+                || !wall.canBeReplaced() && LayeredMaterials.formOf(wall).isPresent();
     }
 
     @Override
@@ -151,7 +159,7 @@ public class LayeredSideBlock extends Block implements LiquidBlockContainer {
     @Override
     protected BlockState updateShape(BlockState state, Direction direction, BlockState neighborState,
             LevelAccessor level, BlockPos pos, BlockPos neighborPos) {
-        if (direction == state.getValue(SUPPORT) && !isHeldBy(neighborState)) {
+        if (direction == state.getValue(SUPPORT) && !isHeldBy(level, neighborPos, neighborState, direction)) {
             level.scheduleTick(pos, this, 1);
         }
         return super.updateShape(state, direction, neighborState, level, pos, neighborPos);
@@ -159,8 +167,14 @@ public class LayeredSideBlock extends Block implements LiquidBlockContainer {
 
     @Override
     protected void tick(BlockState state, ServerLevel level, BlockPos pos, RandomSource random) {
-        BlockPos wall = pos.relative(state.getValue(SUPPORT));
-        if (!level.isLoaded(wall) || isHeldBy(level.getBlockState(wall))) {
+        Direction support = state.getValue(SUPPORT);
+        BlockPos wall = pos.relative(support);
+        if (!level.isLoaded(wall)) {
+            // Across a chunk border. Don't load it, but don't forget the question either.
+            level.scheduleTick(pos, this, LOOK_AGAIN_TICKS);
+            return;
+        }
+        if (isHeldBy(level, wall, level.getBlockState(wall), support)) {
             return;
         }
         LayeredBlock layered = material();

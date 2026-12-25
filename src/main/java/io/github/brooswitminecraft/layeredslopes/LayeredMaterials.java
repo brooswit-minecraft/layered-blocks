@@ -12,6 +12,7 @@ import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
+import net.neoforged.fml.event.lifecycle.FMLCommonSetupEvent;
 import net.neoforged.neoforge.registries.datamaps.DataMapType;
 
 /**
@@ -34,11 +35,17 @@ public final class LayeredMaterials {
             .synced(LayeredForm.CODEC, false)
             .build();
 
-    /** Filled on first use, when every mod's blocks are registered. */
+    /** Filled on first use, but not before every mod's blocks are registered. */
     @Nullable
     private static volatile Map<LayeredBlock, LayeredSideBlock> sides;
+    private static volatile boolean blocksRegistered;
 
     private LayeredMaterials() {}
+
+    /** The game sends this once all registration is over. */
+    static void onCommonSetup(FMLCommonSetupEvent event) {
+        blocksRegistered = true;
+    }
 
     /**
      * The layered material in {@code state} and how many layers of it: a layered block's own count on the
@@ -58,18 +65,22 @@ public final class LayeredMaterials {
     /**
      * The block that holds {@code layered}'s material on walls. Any mod gives a material one by registering
      * a {@link LayeredSideBlock} for it; if several did, this is the one registered first. Empty if the
-     * material only lies on floors and hangs from ceilings.
+     * material only lies on floors and hangs from ceilings. While mods still register their blocks this
+     * finds only the ones registered so far, and remembers nothing.
      */
     public static Optional<LayeredSideBlock> sideOf(LayeredBlock layered) {
         Map<LayeredBlock, LayeredSideBlock> known = sides;
         if (known == null) {
+            boolean complete = blocksRegistered;
             known = new IdentityHashMap<>();
             for (Block block : BuiltInRegistries.BLOCK) {
                 if (block instanceof LayeredSideBlock side) {
                     known.putIfAbsent(side.material(), side);
                 }
             }
-            sides = known;
+            if (complete) {
+                sides = known;
+            }
         }
         return Optional.ofNullable(known.get(layered));
     }

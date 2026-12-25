@@ -1,12 +1,19 @@
 package io.github.brooswitminecraft.layeredsecondmod;
 
+import io.github.brooswitminecraft.layeredslopes.LayeredMaterials;
+import io.github.brooswitminecraft.layeredslopes.LayeredSlopesMod;
+
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.core.registries.Registries;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockBehaviour;
+import net.neoforged.bus.api.EventPriority;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.fml.common.Mod;
 import net.neoforged.neoforge.registries.DeferredBlock;
 import net.neoforged.neoforge.registries.DeferredRegister;
+import net.neoforged.neoforge.registries.RegisterEvent;
 
 /** A mod with a layered material of its own, made only from what docs/layer-api.md offers other mods. */
 @Mod(SecondMod.MODID)
@@ -28,8 +35,20 @@ public final class SecondMod {
         ITEMS.registerSimpleBlockItem(LAYERED_ASH);
     }
 
+    /** Whether {@link #lookUpTooEarly} ran, for the test about it. */
+    static boolean lookedUpEarly;
+
     public SecondMod(IEventBus modBus) {
+        modBus.addListener(EventPriority.HIGHEST, SecondMod::lookUpTooEarly);
         BLOCKS.register(modBus);
         ITEMS.register(modBus);
+    }
+
+    /** Asks for a wall form before this mod's own blocks are registered, as a careless mod might. */
+    private static void lookUpTooEarly(RegisterEvent event) {
+        if (event.getRegistryKey().equals(Registries.BLOCK)) {
+            lookedUpEarly = LayeredMaterials.sideOf(LayeredSlopesMod.LAYERED_DIRT.get()).isPresent()
+                    && !BuiltInRegistries.BLOCK.containsKey(LAYERED_ASH_SIDE.getId());
+        }
     }
 }

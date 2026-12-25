@@ -290,6 +290,7 @@ public final class SecondModGameTests {
     public static void anotherModsWallLayersRefuseWithoutLoss(GameTestHelper helper) {
         ServerLevel level = helper.getLevel();
         LayeredAshBlock ash = SecondMod.LAYERED_ASH.get();
+        helper.assertTrue(SecondMod.lookedUpEarly, "control: this mod asked for a wall form before it registered its own");
         helper.assertTrue(LayeredMaterials.sideOf(ash).orElse(null) == SecondMod.LAYERED_ASH_SIDE.get(),
                 "ash on walls is " + LayeredMaterials.sideOf(ash));
         LayeredSideGameTests.movesBetweenFloorAndWalls(helper, ash);

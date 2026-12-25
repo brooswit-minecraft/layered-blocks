@@ -275,7 +275,7 @@ public final class LayeredCells {
         if (state.getBlock() instanceof LayeredSideBlock side && side.material() == material) {
             int layers = state.getValue(LayeredSideBlock.LAYERS);
             return state.getValue(LayeredSideBlock.SUPPORT) == support && LayerMath.canAddLayer(layers)
-                    && LayeredSideBlock.isHeldBy(wall) ? state.setValue(LayeredSideBlock.LAYERS, layers + 1) : null;
+                    && LayeredSideBlock.isHeldBy(view.level, wallPos, wall, support) ? state.setValue(LayeredSideBlock.LAYERS, layers + 1) : null;
         }
         if (!state.isAir() || !LayeredSideBlock.canStartOn(view.level, wallPos, wall, support)) {
             return null;
