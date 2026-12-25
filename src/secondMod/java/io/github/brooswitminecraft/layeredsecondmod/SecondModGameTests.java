@@ -387,6 +387,15 @@ public final class SecondModGameTests {
                 failsToMove(helper, "the target edited the source to " + instead, ash, from, had, to, there);
                 helper.assertTrue(edited[0], "control: the target edits the source to " + instead);
             }
+            boolean[] heard = {false};
+            LayeredAshBlock.besideChanged = (world, at, state) -> {
+                if (at.equals(to.pos) && !heard[0] && state == to.with(there + 1) && world.getBlockState(from.pos) == from.with(had - 1)) {
+                    heard[0] = true;
+                    world.setBlock(at, instead, Block.UPDATE_ALL);
+                }
+            };
+            failsToMove(helper, "the target became " + instead + " after the source changed", ash, from, had, to, there);
+            helper.assertTrue(heard[0], "control: the target hears that the source changed");
         }
     }
 

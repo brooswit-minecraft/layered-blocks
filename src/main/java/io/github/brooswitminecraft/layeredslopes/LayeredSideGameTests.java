@@ -382,18 +382,22 @@ public final class LayeredSideGameTests {
      */
     @GameTest(template = "flat_platform", timeoutTicks = 600)
     public static void flowingWaterAndLavaLeaveWallLayersAlone(GameTestHelper helper) {
-        flowOnce(helper, 0);
+        Runnable[] ends = new Runnable[1];
+        int delay = 1;
+        for (int i = 0; i < 8; i++) {
+            Fluid fluid = i < 4 ? Fluids.WATER : Fluids.LAVA;
+            int round = i;
+            helper.runAfterDelay(delay, () -> ends[0] = flow(helper, fluid, round));
+            delay += fluid == Fluids.WATER ? 15 : 45;
+            helper.runAfterDelay(delay++, () -> ends[0].run());
+        }
+        helper.runAfterDelay(delay, helper::succeed);
     }
 
-    private static void flowOnce(GameTestHelper helper, int round) {
-        if (round == 8) {
-            clear(helper);
-            helper.succeed();
-            return;
-        }
+    /** Lets a fluid go; the answer checks what it did and tidies up. */
+    private static Runnable flow(GameTestHelper helper, Fluid fluid, int round) {
         ServerLevel level = helper.getLevel();
         BlockPos source = helper.absolutePos(new BlockPos(1, 1, 1));
-        Fluid fluid = round < 4 ? Fluids.WATER : Fluids.LAVA;
         List<Direction> sides = Direction.Plane.HORIZONTAL.stream().toList();
         clear(helper);
         // The corners and the cells behind the four sides, which lie just outside the test's room.
@@ -422,7 +426,7 @@ public final class LayeredSideGameTests {
         }
         level.setBlock(source, fluid.defaultFluidState().createLegacyBlock(), QUIET);
         level.scheduleTick(source, fluid, 1);
-        helper.runAfterDelay(fluid == Fluids.WATER ? 15 : 45, () -> {
+        return () -> {
             helper.assertTrue(level.getFluidState(source.relative(sides.get(open))).getType().isSame(fluid),
                     "control: " + fluid + " must flow into the empty cell beside it");
             for (int i = 0; i < 4; i++) {
@@ -433,8 +437,7 @@ public final class LayeredSideGameTests {
             for (int i = 0; i < 4; i++) {
                 level.setBlock(source.relative(sides.get(i), 2), outside[i], QUIET);
             }
-            flowOnce(helper, round + 1);
-        });
+        };
     }
 
     // ---- Harvesting, moving house, saving ----
