@@ -180,6 +180,17 @@ def evaluate_refusal(client_report, server_log, file_value, expect_config):
 REGISTRY_REFUSAL_MESSAGE = 'The server send registries with unknown keys:'
 
 
+def missing_keys(materials):
+    """The registry keys a client lacks: a block and an item per id, or only a block for block:<id> (it has no item)."""
+    keys = set()
+    for material in materials:
+        name = material.removeprefix('block:')
+        if not re.fullmatch(r'dynamicterrain:layered_[a-z0-9_]+', name):
+            raise JoinCheckError(f'not an exact dynamicterrain:layered_* id: {material}')
+        keys.update((kind, name) for kind in (('block',) if material != name else ('block', 'item')))
+    return keys
+
+
 def evaluate_registry_refusal(client_report, server_records, server_log, file_value, expect_config, materials):
     """Only an explicit, exact additive registry mismatch may replace a successful join expectation."""
     problems = []
@@ -192,7 +203,7 @@ def evaluate_registry_refusal(client_report, server_records, server_log, file_va
     texts = ' | '.join(client_report.get('texts', []))
     if REGISTRY_REFUSAL_MESSAGE not in texts:
         problems.append('disconnect screen is not the NeoForge unknown registry keys refusal')
-    expected = {(kind, material) for kind in ('block', 'item') for material in materials}
+    expected = missing_keys(materials)
     actual = set(re.findall(r'ResourceKey\[minecraft:([a-z_]+) / ([a-z0-9_.:/-]+)\]', texts))
     if actual != expected:
         problems.append(f'missing registry keys differ: expected {sorted(expected)!r}, got {sorted(actual)!r}')
@@ -256,8 +267,10 @@ def main(argv):
         raise SystemExit('--then-server-jars and --then-expect-slopes go together')
     expect_config = args.expect_config if args.expect_config is not None else args.expect_slopes
     missing_materials = set(args.expect_registry_missing.split(',')) if args.expect_registry_missing else set()
-    if any(not re.fullmatch(r'dynamicterrain:layered_[a-z0-9_]+', m) for m in missing_materials):
-        raise SystemExit('--expect-registry-missing requires exact dynamicterrain:layered_* ids')
+    try:
+        missing_keys(missing_materials)
+    except JoinCheckError as problem:
+        raise SystemExit(f'--expect-registry-missing: {problem}')
 
     work = ROOT / f'join-check-{args.scenario}'
     server_dir, client_dir = work / 'server', work / 'client'

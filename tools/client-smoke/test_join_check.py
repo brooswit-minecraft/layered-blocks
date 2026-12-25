@@ -4,7 +4,7 @@ Run: python3 -m unittest discover -s tools/client-smoke -p 'test_join_check.py'
 """
 import unittest
 
-from join_check import REFUSAL_LOG_MARKER, REFUSAL_MESSAGE, JoinCheckError, config_value, evaluate, evaluate_refusal, evaluate_registry_refusal, REGISTRY_REFUSAL_MESSAGE
+from join_check import REFUSAL_LOG_MARKER, REFUSAL_MESSAGE, JoinCheckError, config_value, evaluate, evaluate_refusal, evaluate_registry_refusal, missing_keys, REGISTRY_REFUSAL_MESSAGE
 
 SLOPED = '0.00000,0.00000,0.00000,1.00000,0.58333,1.00000'
 FLAT = '0.00000,0.00000,0.00000,1.00000,0.25000,1.00000'
@@ -131,6 +131,21 @@ class RegistryRefusalTest(unittest.TestCase):
         for keys in (self.KEYS.split(', ')[0], self.KEYS+', ResourceKey[minecraft:block / other:unknown]'):
             with self.assertRaisesRegex(JoinCheckError,'keys differ'):
                 evaluate_registry_refusal(dict(self.REPORT,texts=[REGISTRY_REFUSAL_MESSAGE+' '+keys]),[],self.LOG,True,True,self.MATERIALS)
+
+    def test_a_block_without_an_item_misses_only_its_block_key(self):
+        side='ResourceKey[minecraft:block / dynamicterrain:layered_glowstone_side]'
+        materials=self.MATERIALS|{'block:dynamicterrain:layered_glowstone_side'}
+        def refusal(keys):
+            return evaluate_registry_refusal(dict(self.REPORT,texts=[REGISTRY_REFUSAL_MESSAGE+' '+keys]),[],self.LOG,True,True,materials)
+        self.assertTrue(refusal(self.KEYS+', '+side)['registry_refused'])
+        for keys in (self.KEYS, self.KEYS+', '+side+', '+side.replace('minecraft:block','minecraft:item')):
+            with self.assertRaisesRegex(JoinCheckError,'keys differ'):
+                refusal(keys)
+
+    def test_only_exact_layered_ids_are_expected(self):
+        for wrong in ('layered_dirt','other:layered_dirt','item:dynamicterrain:layered_dirt','block:','dynamicterrain:layered_dirt '):
+            with self.assertRaisesRegex(JoinCheckError,'exact dynamicterrain'):
+                missing_keys({wrong})
 
     def test_generic_disconnect_is_not_a_registry_refusal(self):
         with self.assertRaisesRegex(JoinCheckError,'not the NeoForge'):
