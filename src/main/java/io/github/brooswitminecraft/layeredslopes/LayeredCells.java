@@ -26,12 +26,16 @@ import net.minecraft.world.level.block.state.BlockState;
  * possible before the take fails after it.
  *
  * <p>A call counts only if its cells end up holding the exact material, layers and anchor it asked for,
- * once every neighbor has reacted. If a block of another mod turned the change into something else, the
- * cells are put back and the answer is {@code false}. While a call runs, any other call on its cells
- * answers {@code false} too, so a neighbor that reacts by taking a layer can't spend one that is then put
- * back. Two limits: whatever a block did to those cells by other means is overwritten when they are put
- * back, and a block that changes even what is put back keeps its own result, with a warning in the log.
- * A call made from inside a neighbor update returns before the neighbors of its own cells react.
+ * once every neighbor has reacted. Otherwise the answer is {@code false} and all its cells get back the
+ * states they had when the call began, no matter who changed them since: also a move's source that
+ * another block edited directly before the move got to it, and also when it was the target that refused.
+ * So on {@code false} such an edit is undone too. While a call runs, any other call on its cells answers
+ * {@code false}, so a neighbor that reacts by taking a layer through this class never spends one that is
+ * then put back; one that sets those cells itself gets no such protection.
+ *
+ * <p>Two limits. A block that keeps changing what is put back ends up with its own result, with a warning
+ * in the log. And a call made from inside a neighbor update returns before the neighbors of its own cells
+ * react, so what they do then comes after the answer.
  *
  * <p>Nothing here protects any block. Bedrock has layers like every other material, so a caller must
  * leave out what it may not touch (unbreakable blocks, claims, builds) before it calls.
@@ -91,7 +95,8 @@ public final class LayeredCells {
      * a {@link #takeLayer} and an {@link #addLayer} that either both happen or both don't. The target is
      * judged by how things stand once the layer has left, so a last layer can't move to a place that only
      * it held up, whether that place is empty or already has a stack. If either cell doesn't end up as
-     * asked, both are put back as they were.
+     * asked, or another block changes the source before its layer leaves, both are put back as they were
+     * when the call began.
      */
     public static boolean moveLayer(ServerLevel level, BlockPos from, BlockPos to, LayeredBlock material, Anchor anchor) {
         BlockState left = afterTaking(level, from, material);
@@ -100,58 +105,51 @@ public final class LayeredCells {
     }
 
     private static boolean change(ServerLevel level, BlockPos pos, BlockState after) {
-        return alone(level, List.of(pos), () -> set(level, pos, after));
+        BlockState before = level.getBlockState(pos);
+        return alone(level, List.of(pos), () -> {
+            level.setBlock(pos, after, Block.UPDATE_ALL);
+            return holds(level, pos, after) || putBack(level, List.of(pos), List.of(before));
+        });
     }
 
     private static boolean changeBoth(ServerLevel level, BlockPos from, BlockState left, BlockPos to, BlockState grown) {
-        return alone(level, List.of(from, to), () -> setBoth(level, from, left, to, grown));
-    }
-
-    private static boolean setBoth(ServerLevel level, BlockPos from, BlockState left, BlockPos to, BlockState grown) {
         BlockState source = level.getBlockState(from);
         BlockState target = level.getBlockState(to);
-        if (!set(level, to, grown)) {
-            return false;
-        }
-        // Blocks beside the target have reacted by now. If one of them changed the source, that change stays.
-        if (level.getBlockState(from) != source) {
-            putBack(level, to, target);
-            return false;
-        }
-        level.setBlock(from, left, Block.UPDATE_ALL);
-        // And now the ones beside the source, the target among them.
-        if (holds(level, from, left) && holds(level, to, grown)) {
-            return true;
-        }
-        // The source first: the target may rest on it. Each is looked at again, since they see each other change.
-        putBack(level, from, source);
-        putBack(level, to, target);
-        if (!holds(level, from, source)) {
-            putBack(level, from, source);
-        }
-        return false;
+        return alone(level, List.of(from, to), () -> {
+            level.setBlock(to, grown, Block.UPDATE_ALL);
+            // Blocks beside the target have reacted by now. If the source is no longer what the move was
+            // worked out from, it ends here.
+            if (holds(level, to, grown) && level.getBlockState(from) == source) {
+                level.setBlock(from, left, Block.UPDATE_ALL);
+                // And now the ones beside the source, the target among them.
+                if (holds(level, from, left) && holds(level, to, grown)) {
+                    return true;
+                }
+            }
+            // The source first: the target may rest on it.
+            return putBack(level, List.of(from, to), List.of(source, target));
+        });
     }
 
-    /** Sets a block, and puts the old one back unless the cell then holds what was asked for. */
-    private static boolean set(ServerLevel level, BlockPos pos, BlockState after) {
-        BlockState before = level.getBlockState(pos);
-        level.setBlock(pos, after, Block.UPDATE_ALL);
-        if (holds(level, pos, after)) {
-            return true;
+    /**
+     * Gives every cell of a failed call the state it had before the call, whoever changed it, and answers
+     * {@code false}. Twice if need be, since blocks react to being put back too, also on each other's cells.
+     */
+    private static boolean putBack(ServerLevel level, List<BlockPos> cells, List<BlockState> before) {
+        for (int round = 0; round < 2; round++) {
+            for (int i = 0; i < cells.size(); i++) {
+                if (level.getBlockState(cells.get(i)) != before.get(i)) {
+                    level.setBlock(cells.get(i), before.get(i), Block.UPDATE_ALL);
+                }
+            }
         }
-        putBack(level, pos, before);
+        for (int i = 0; i < cells.size(); i++) {
+            if (!holds(level, cells.get(i), before.get(i))) {
+                LayeredSlopesMod.LOGGER.warn("Couldn't put {} back at {} in {}: another mod made it {}", before.get(i),
+                        cells.get(i).toShortString(), level.dimension().location(), level.getBlockState(cells.get(i)));
+            }
+        }
         return false;
-    }
-
-    private static void putBack(ServerLevel level, BlockPos pos, BlockState before) {
-        if (level.getBlockState(pos) == before) {
-            return;
-        }
-        level.setBlock(pos, before, Block.UPDATE_ALL);
-        if (!holds(level, pos, before)) {
-            LayeredSlopesMod.LOGGER.warn("Couldn't put {} back at {} in {}: another mod made it {}",
-                    before, pos.toShortString(), level.dimension().location(), level.getBlockState(pos));
-        }
     }
 
     /**

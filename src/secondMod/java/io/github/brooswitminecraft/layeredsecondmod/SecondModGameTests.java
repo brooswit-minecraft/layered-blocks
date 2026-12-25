@@ -96,10 +96,13 @@ public final class SecondModGameTests {
                 rewritesTheTarget(helper, pos, beside, ash, anchor, instead);
                 rewritesTheSource(helper, pos, beside, ash, anchor, instead);
                 rewritesTheTargetAfterTheSource(helper, pos, beside, ash, anchor, instead);
+                editsTheSourceDirectly(helper, pos, beside, ash, anchor, instead);
             }
             // Another mod's take or add from inside a move never works on a cell that may yet be put back.
             competingCalls(helper, pos, beside, ash, anchor);
         }
+
+        editsTheSourceEveryTime(helper, pos, beside, ash);
 
         // A block that rewrites what is put back as well keeps its own result, and the answer is still no.
         level.setBlock(pos, layers(Anchor.CEILING, 2), QUIET);
@@ -185,6 +188,63 @@ public final class SecondModGameTests {
             expect(helper, "the target became " + instead + " after the source changed", moved,
                     pos, layers(anchor, left + 1), beside, layers(anchor, 3));
         }
+    }
+
+    /**
+     * The target edits the source itself, not through the API, before the move gets to it: while it takes
+     * its layer, while it turns that layer into something else, and while it refuses it. Either way the
+     * move answers no and that edit is undone too.
+     */
+    private static void editsTheSourceDirectly(GameTestHelper helper, BlockPos pos, BlockPos beside, LayeredAshBlock ash,
+            Anchor anchor, BlockState instead) {
+        ServerLevel level = helper.getLevel();
+        BlockState air = Blocks.AIR.defaultBlockState();
+        for (int there : new int[] {0, 3}) {
+            BlockState target = there == 0 ? air : layers(anchor, there);
+            for (int had : new int[] {1, 5}) {
+                BlockState source = layers(anchor, had);
+                if (instead == source) {
+                    continue;
+                }
+                for (BlockState targetBecomes : new BlockState[] {null, target, layers(anchor, 9)}) {
+                    level.setBlock(pos, source, QUIET);
+                    level.setBlock(beside, target, QUIET);
+                    boolean[] edited = {false};
+                    LayeredAshBlock.placed = (world, at, state) -> {
+                        if (at.equals(beside) && state == layers(anchor, there + 1)) {
+                            world.setBlock(pos, instead, Block.UPDATE_ALL);
+                            edited[0] = world.getBlockState(pos) == instead;
+                            if (targetBecomes != null) {
+                                world.setBlock(at, targetBecomes, Block.UPDATE_ALL);
+                            }
+                        }
+                    };
+                    boolean moved = LayeredCells.moveLayer(level, pos, beside, ash, anchor);
+                    LayeredAshBlock.placed = null;
+                    helper.assertTrue(edited[0], "control: the target edits the source to " + instead);
+                    expect(helper, "the target edited the source to " + instead + " and became " + targetBecomes, moved,
+                            pos, source, beside, target);
+                }
+            }
+        }
+    }
+
+    /** The target edits the source again when it is put back itself; the source is looked at once more after that. */
+    private static void editsTheSourceEveryTime(GameTestHelper helper, BlockPos pos, BlockPos beside, LayeredAshBlock ash) {
+        ServerLevel level = helper.getLevel();
+        level.setBlock(pos, layers(Anchor.CEILING, 5), QUIET);
+        level.setBlock(beside, layers(Anchor.CEILING, 3), QUIET);
+        int[] edits = {0};
+        LayeredAshBlock.placed = (world, at, state) -> {
+            if (at.equals(beside)) {
+                edits[0]++;
+                world.setBlock(pos, Blocks.AIR.defaultBlockState(), Block.UPDATE_ALL);
+            }
+        };
+        boolean moved = LayeredCells.moveLayer(level, pos, beside, ash, Anchor.CEILING);
+        LayeredAshBlock.placed = null;
+        helper.assertTrue(edits[0] == 2, "control: once when the layer arrives and once when it is put back, not " + edits[0]);
+        expect(helper, "the target kept emptying the source", moved, pos, layers(Anchor.CEILING, 5), beside, layers(Anchor.CEILING, 3));
     }
 
     private static void competingCalls(GameTestHelper helper, BlockPos pos, BlockPos beside, LayeredAshBlock ash, Anchor anchor) {
