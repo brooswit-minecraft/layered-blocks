@@ -1,5 +1,6 @@
 package io.github.brooswitminecraft.layeredslopes;
 
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import net.minecraft.client.Minecraft;
@@ -9,7 +10,9 @@ import net.minecraft.util.RandomSource;
 import net.neoforged.neoforge.client.model.IQuadTransformer;
 import net.neoforged.neoforge.client.model.data.ModelData;
 import net.neoforged.neoforge.common.util.TriState;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.GrassColor;
@@ -28,6 +31,7 @@ import net.neoforged.neoforge.client.event.ClientTickEvent;
 @EventBusSubscriber(modid = LayeredSlopesMod.MODID, value = Dist.CLIENT)
 public final class AcceptanceClient {
     private static int ticks;
+    private static int tintColor;
 
     @SubscribeEvent
     public static void tick(ClientTickEvent.Post event) {
@@ -36,8 +40,12 @@ public final class AcceptanceClient {
         ticks++;
         if (ticks == 45) { mc.options.hideGui = true; mc.getToasts().clear(); }
         // Give chunks/biomes time to load around the player before sampling the tint.
-        if (ticks != 60) return;
+        if (ticks != 60 && ticks != 100) return;
         try {
+            if (ticks == 100) {
+                finish(mc);
+                return;
+            }
             var pos = new BlockPos(2, 100, 0);
             var state = mc.level.getBlockState(pos);
             if (state.getBlock() != LayeredSlopesMod.LAYERED_GRASS.get()) {
@@ -72,11 +80,10 @@ public final class AcceptanceClient {
             try (var screenshot = Screenshot.takeScreenshot(mc.getMainRenderTarget())) {
                 screenshot.writeToFile(Path.of("client-acceptance-slopes.png"));
             }
-            Files.writeString(Path.of("client-acceptance-result.json"),
-                    "{\"passed\":true,\"client_classloading\":true,\"grass_tint_rendered\":true,\"continuous_slope_lighting\":true,"
-                            + "\"tint_color\":\"0x" + Integer.toHexString(color) + "\"}");
-            LayeredSlopesMod.LOGGER.info("LAYERED_ACCEPTANCE_PASS color=0x{}", Integer.toHexString(color));
-            mc.stop();
+            tintColor = color;
+            // Turn south to the cells of AcceptanceServer#prepareSlopeSides; photographed at tick 100.
+            mc.player.setYRot(0f);
+            mc.player.setXRot(0f);
         } catch (Exception failure) {
             LayeredSlopesMod.LOGGER.error("LAYERED_ACCEPTANCE_FAIL", failure);
             try {
@@ -87,6 +94,89 @@ public final class AcceptanceClient {
             mc.stop();
         }
     }
+
+    /** Second view: the open sides of slopes. The picture is taken before the check so a failing run keeps it. */
+    private static void finish(Minecraft mc) throws IOException {
+        try (var screenshot = Screenshot.takeScreenshot(mc.getMainRenderTarget())) {
+            screenshot.writeToFile(Path.of("client-acceptance-slope-sides.png"));
+        }
+        verifySlopeSides(mc);
+        Files.writeString(Path.of("client-acceptance-result.json"),
+                "{\"passed\":true,\"client_classloading\":true,\"grass_tint_rendered\":true,\"continuous_slope_lighting\":true,"
+                        + "\"slope_side_textures\":true,\"tint_color\":\"0x" + Integer.toHexString(tintColor) + "\"}");
+        LayeredSlopesMod.LOGGER.info("LAYERED_ACCEPTANCE_PASS color=0x{}", Integer.toHexString(tintColor));
+        mc.stop();
+    }
+
+    /**
+     * Reads the side quads the real client draws and checks which texture row each corner shows: one block
+     * of height is always 16 rows, the texture is never upside down, and it lines up with full blocks.
+     * Podzol and grass keep their top strip along the sloped edge of a floor layer.
+     */
+    private static void verifySlopeSides(Minecraft mc) {
+        List<String> wrong = new ArrayList<>();
+        int checked = 0;
+        for (int x : new int[] {1, 3}) {
+            checked += sides(mc, "podzol floor", new BlockPos(x, 102, 5), true, wrong);
+            checked += sides(mc, "podzol ceiling", new BlockPos(x, 103, 5), false, wrong);
+            checked += sides(mc, "stone brick floor", new BlockPos(5 + x, 102, 5), false, wrong);
+            checked += sides(mc, "stone brick ceiling", new BlockPos(5 + x, 103, 5), false, wrong);
+        }
+        checked += sides(mc, "grass floor", new BlockPos(1, 102, -3), true, wrong);
+        checked += sides(mc, "16-layer podzol floor", new BlockPos(4, 102, -3), true, wrong);
+        checked += sides(mc, "16-layer stone brick floor", new BlockPos(7, 102, -3), false, wrong);
+        checked += sides(mc, "low stone brick floor", new BlockPos(-2, 102, 4), false, wrong);
+        for (String line : wrong) LayeredSlopesMod.LOGGER.error("LAYERED_SLOPE_SIDE_WRONG {}", line);
+        // 12 cells with four sides of four corners each; grass draws every side twice.
+        if (checked != 12 * 16 + 16) throw new IllegalStateException("Unexpected number of side corners: " + checked);
+        if (!wrong.isEmpty()) {
+            throw new IllegalStateException(wrong.size() + " of " + checked
+                    + " slope side corners show the wrong texture row, first: " + wrong.getFirst());
+        }
+        LayeredSlopesMod.LOGGER.info("LAYERED_SLOPE_SIDES_PASS corners={}", checked);
+    }
+
+    private static int sides(Minecraft mc, String name, BlockPos pos, boolean stripFollowsSlope, List<String> wrong) {
+        var state = mc.level.getBlockState(pos);
+        if (!(state.getBlock() instanceof LayeredBlock)) {
+            throw new IllegalStateException("Missing " + name + " at " + pos + ": " + state);
+        }
+        var model = mc.getBlockRenderer().getBlockModel(state);
+        var data = model.getModelData(mc.level, pos, state, ModelData.EMPTY);
+        int checked = 0;
+        for (Direction direction : Direction.Plane.HORIZONTAL) {
+            for (var quad : model.getQuads(state, direction, RandomSource.create(1), data, null)) {
+                var sprite = quad.getSprite();
+                int[] vertices = quad.getVertices();
+                for (int i = 0; i < 4; i++) {
+                    float y = value(vertices, i, IQuadTransformer.POSITION + 1);
+                    float row = 16 * (value(vertices, i, IQuadTransformer.UV0 + 1) - sprite.getV0())
+                            / (sprite.getV1() - sprite.getV0());
+                    // The upper end of the side's edge directly above or below this corner.
+                    float top = y;
+                    for (int j = 0; j < 4; j++) {
+                        if (value(vertices, j, IQuadTransformer.POSITION) == value(vertices, i, IQuadTransformer.POSITION)
+                                && value(vertices, j, IQuadTransformer.POSITION + 2)
+                                        == value(vertices, i, IQuadTransformer.POSITION + 2)) {
+                            top = Math.max(top, value(vertices, j, IQuadTransformer.POSITION + 1));
+                        }
+                    }
+                    float expected = 16 * ((stripFollowsSlope ? top : 1f) - y);
+                    if (Math.abs(row - expected) > 0.05f) {
+                        wrong.add(name + " at " + pos.toShortString() + " " + direction + ": height " + 16 * y
+                                + " shows row " + row + ", expected " + expected);
+                    }
+                    checked++;
+                }
+            }
+        }
+        return checked;
+    }
+
+    private static float value(int[] vertices, int vertex, int element) {
+        return Float.intBitsToFloat(vertices[vertex * IQuadTransformer.STRIDE + element]);
+    }
+
     private record Point(int x, int y, int z) {}
     private record Light(int color, int normal) {}
 
