@@ -2,6 +2,12 @@ package io.github.brooswitminecraft.layeredslopes.slanted;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.level.block.SnowLayerBlock;
+import net.minecraft.world.phys.shapes.CollisionContext;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.world.level.block.Blocks;
@@ -74,6 +80,70 @@ public final class LayeredBlockSlopesGameTests {
             helper.assertTrue(Math.abs(top - flatTop) < 1.0e-6 && Math.abs(collision.min(Direction.Axis.Y)) < 1.0e-6,
                     "slopes off: collision must be the flat 4/16 box, got top " + top + " (" + state + ")");
         }
+        helper.succeed();
+    }
+
+    @GameTest(template = "flat_platform")
+    public static void powderSnowMeetsOnlySnowRampAndRetainsVanillaHazard(GameTestHelper helper) {
+        BlockPos pos = new BlockPos(1, 1, 1);
+        BlockPos absolute = helper.absolutePos(pos);
+        LayeredBlock snow = LayeredSlopesMod.LAYERED_SNOW_BLOCK.get();
+        LayeredBlock dirt = LayeredSlopesMod.LAYERED_DIRT.get();
+        BlockState snowState = snow.defaultBlockState().setValue(LayeredBlock.LAYERS, 8);
+        BlockState dirtState = dirt.defaultBlockState().setValue(LayeredBlock.LAYERS, 8);
+        for (int dx=-1; dx<=1; dx++) for (int dz=-1; dz<=1; dz++) {
+            helper.setBlock(pos.offset(dx, 0, dz), Blocks.AIR.defaultBlockState());
+            helper.setBlock(pos.offset(dx,-1,dz), Blocks.STONE.defaultBlockState());
+        }
+        helper.setBlock(pos, snowState);
+        var before = snow.resolvedCorners(snowState, helper.getLevel(), absolute);
+        helper.assertTrue(before.ne() == 0 && before.se() == 0, "air control stays at zero corners");
+        helper.setBlock(pos.east(), Blocks.POWDER_SNOW.defaultBlockState());
+        var joined = snow.resolvedCorners(snowState, helper.getLevel(), absolute);
+        helper.assertTrue(joined.ne() == 16 && joined.se() == 16 && joined.nw() == before.nw()
+            && joined.sw() == before.sw(), "powder joins snow's east edge only, got " + joined);
+        var ramp = SlantedRampShapes.build(io.github.brooswitminecraft.layeredslopes.Anchor.FLOOR, joined, 8);
+        helper.assertTrue(ramp.max(Direction.Axis.Y) > .5, "snow's shared profile must be a walkable rising ramp");
+        double actualTop = snowState.getCollisionShape(helper.getLevel(), absolute).max(Direction.Axis.Y);
+        helper.assertTrue(SlantedSlopesConfig.isEnabled() ? actualTop > .5 : Math.abs(actualTop - .5) < 1e-6,
+            "activation remains the sole control over actual snow slope collision, got " + actualTop);
+
+        helper.setBlock(pos.north(), dirtState);
+        var mixedSnow = snow.resolvedCorners(snowState, helper.getLevel(), absolute);
+        var mixedDirt = dirt.resolvedCorners(dirtState, helper.getLevel(), absolute.north());
+        helper.assertTrue(mixedSnow.ne() == mixedDirt.se() && mixedSnow.ne() == 0 && mixedSnow.se() == 16,
+            "mixed snow/dirt corner remains shared without raising ordinary dirt: " + mixedSnow + " / " + mixedDirt);
+        helper.setBlock(pos.north(), Blocks.AIR.defaultBlockState());
+        helper.setBlock(pos, dirtState);
+        var dirtOnly = dirt.resolvedCorners(dirtState, helper.getLevel(), absolute);
+        helper.assertTrue(dirtOnly.ne() == 0 && dirtOnly.se() == 0, "powder remains non-full for ordinary layers");
+        helper.setBlock(pos, snowState);
+        BlockState ordinary = Blocks.SNOW.defaultBlockState().setValue(SnowLayerBlock.LAYERS,4);
+        helper.assertTrue(Math.abs(ordinary.getCollisionShape(helper.getLevel(), absolute).max(Direction.Axis.Y) - .375) < 1e-6,
+            "vanilla thin snow collision remains 3/8 for four layers");
+        var powderPos = absolute.east(); var powder = helper.getLevel().getBlockState(powderPos);
+        helper.assertTrue(powder.is(Blocks.POWDER_SNOW) && powder.getCollisionShape(helper.getLevel(), powderPos).isEmpty(),
+            "powder snow still has no ordinary collision");
+        var zombie = EntityType.ZOMBIE.create(helper.getLevel());
+        helper.assertTrue(zombie != null, "test zombie unavailable");
+        zombie.setPos(powderPos.getX()+.5, powderPos.getY()+1.1, powderPos.getZ()+.5);
+        helper.assertTrue(powder.getCollisionShape(helper.getLevel(),powderPos,CollisionContext.of(zombie)).isEmpty(),
+            "ordinary unbooted entity can sink");
+        zombie.setItemSlot(EquipmentSlot.FEET,new ItemStack(Items.LEATHER_BOOTS));
+        helper.assertTrue(!powder.getCollisionShape(helper.getLevel(),powderPos,CollisionContext.of(zombie)).isEmpty(),
+            "leather boots retain vanilla powder walkability");
+        zombie.discard();
+        // Invoke the real vanilla inside-volume callback on a living entity in the block.
+        // GameTest's far-away fixtures do not guarantee a live mob tick (or gravity), so
+        // checking the exact flag used by LivingEntity's freezing tick is the deterministic
+        // hazard witness, independently of whether GameTest schedules an entity tick.
+        var cow = EntityType.COW.create(helper.getLevel());
+        helper.assertTrue(cow != null, "test cow unavailable");
+        cow.setPos(powderPos.getX()+.5, powderPos.getY()+.1, powderPos.getZ()+.5);
+        powder.entityInside(helper.getLevel(), powderPos, cow);
+        helper.assertTrue(cow.isInPowderSnow && cow.canFreeze(),
+            "vanilla powder's entityInside still sets the freezing condition on an unprotected living entity");
+        cow.discard();
         helper.succeed();
     }
 }
