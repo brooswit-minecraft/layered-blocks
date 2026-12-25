@@ -49,14 +49,28 @@ Each returns `true` only if exactly one layer moved, and otherwise changes nothi
 material only on `true`. Asking first is not a reservation: something else may take the layer in between,
 so go by the answer of the call that moves it.
 
+A call looks at its cells again after every neighbor has reacted, and says `true` only if they hold the
+block, layers and anchor it asked for. Blocks may still change their other properties, as grass does when
+the snow on it falls. If a block of any mod turned the change into something else, the cells are put back
+as they were:
+
+- Whatever else happened to those cells in the meantime is overwritten.
+- A block that changes even what is put back keeps its own result. The answer is still `false`, and the
+  server log has a warning.
+- While a call runs, every other call on its cells answers `false`, the `can...` ones too. So a block that
+  reacts to its neighbor by taking a layer gets none out of a change that may yet be undone. Try again
+  later, from a scheduled tick for example.
+- From inside a neighbor update, a call returns before the neighbors of its cells have reacted.
+
 Every other property is kept, and an ordinary block passes on the ones both blocks have, such as
 `snowy`. Adding never spills into the next cell; when a stack is full, call again for the cell above it
 (floor) or below it (ceiling). It never replaces another block, plants, snow and water included.
 
 Use `moveLayer` to carry a layer between cells, never a take followed by an add. When the last layer of a
 stack is what the target rests on or hangs from, `canAddLayer` says yes, the take removes that support,
-and the add then fails: one layer lost. `moveLayer` judges the target as it will be without the layer,
-and puts the first cell back if the second one refuses to change.
+and the add then fails: one layer lost. `moveLayer` judges the target as it will be without the layer.
+That goes for a stack that is there already as well as for an empty cell: it says no if the target would
+fall or turn over once the layer has left.
 
 When the other side isn't a layer (gas, an item, a counter), do the step that can fail last:
 

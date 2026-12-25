@@ -37,6 +37,7 @@ public final class LayeredCellsGameTests {
         drains(helper, level, pos, LayeredSlopesMod.LAYERED_DIRT_PATH.get(), Anchor.FLOOR,
                 Blocks.DIRT_PATH.defaultBlockState(), 15);
         keepsSharedProperties(helper, level, pos);
+        grassLosesItsSnowCover(helper, level, pos);
         twoTakersShareOneLayer(helper, level, pos);
         refusalsChangeNothing(helper, level, pos);
         clearAround(level, pos);
@@ -100,6 +101,16 @@ public final class LayeredCellsGameTests {
             helper.assertTrue(now.getValue(LayeredBlock.LAYERS) == left && now.getValue(BlockStateProperties.SNOWY),
                     "snowy grass lost its snow or a layer: " + now);
         }
+    }
+
+    /** The snow falls off a block that is no longer full, and the grass reacts: that is still the layer asked for. */
+    private static void grassLosesItsSnowCover(GameTestHelper helper, ServerLevel level, BlockPos pos) {
+        level.setBlock(pos, Blocks.GRASS_BLOCK.defaultBlockState().setValue(BlockStateProperties.SNOWY, true), QUIET);
+        level.setBlock(pos.above(), Blocks.SNOW.defaultBlockState(), QUIET);
+        helper.assertTrue(LayeredCells.takeLayer(level, pos, LayeredSlopesMod.LAYERED_GRASS.get()), "no layer of grass under snow");
+        BlockState now = level.getBlockState(pos);
+        helper.assertTrue(level.getBlockState(pos.above()).isAir() && now.getValue(LayeredBlock.LAYERS) == 15
+                && !now.getValue(BlockStateProperties.SNOWY), "grass under fallen snow: " + now + " under " + level.getBlockState(pos.above()));
     }
 
     private static void twoTakersShareOneLayer(GameTestHelper helper, ServerLevel level, BlockPos pos) {
@@ -211,6 +222,27 @@ public final class LayeredCellsGameTests {
             // The scheduled tick after a neighbor change, at once: the moved layer must not fall.
             level.getBlockState(target).tick(level, target, level.random);
             expectLayers(helper, level, target, material, anchor, 1);
+
+            // A stack that is there already needs the last layer just as much, also with something on its
+            // other side, where it would turn over.
+            for (BlockState far : new BlockState[] {air, stone}) {
+                for (int there : new int[] {1, 3, 15}) {
+                    level.setBlock(beyond, far, QUIET);
+                    level.setBlock(target, one.setValue(LayeredBlock.LAYERS, there), QUIET);
+                    level.setBlock(pos, one, QUIET);
+                    helper.assertTrue(LayeredCells.canAddLayer(level, target, material, anchor),
+                            "control: a stack of " + there + " has room for a layer from elsewhere");
+                    refusesToMove(helper, pos, target, material, anchor, "the last layer onto the stack that it holds up");
+                    level.setBlock(pos, one.setValue(LayeredBlock.LAYERS, 2), QUIET);
+                    helper.assertTrue(LayeredCells.moveLayer(level, pos, target, material, anchor), "one of two layers should join the stack");
+                    if (far.isAir() || !anchor.isCeiling()) {
+                        // Not with a block right under a ceiling stack: that turns over by itself, move or no move.
+                        level.getBlockState(target).tick(level, target, level.random);
+                    }
+                    expectLayers(helper, level, pos, material, anchor, 1);
+                    expectLayers(helper, level, target, material, anchor, there + 1);
+                }
+            }
 
             // The same place held up from the side that stays is fine for the last layer.
             level.setBlock(target, air, QUIET);
