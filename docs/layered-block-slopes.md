@@ -106,9 +106,11 @@ LayeredBlockSlopes.registerActivation("yourmodid");
     current-client joins, with matching slopes and the file still `true`.
   - `base-fresh-old-client` and `legacy-true-old-client` (the latter also opens a real old world
     and checks its sentinel and per-world config): the registry-additive release explicitly expects
-    the old v0.7.0 client to be refused at configuration, with exactly the ten unknown block/item
-    keys for the five added materials, no successful login, and unchanged config. Neither timeout
+    the old v0.7.0 client to be refused at configuration, with exactly the unknown block/item
+    keys for the materials added since, no successful login, and unchanged config. Neither timeout
     nor any other rejection passes. Update both server and clients to the matching registry.
+  - `base-fresh-previous-client` and `legacy-true-previous-client`: the same refusal for a v0.9.0
+    client, with exactly the four keys for the two polished blackstone brick materials.
 
   Subsequent registry-preserving releases should also test successful join/reconnect with the latest
   released client that has this registry (pin its official JAR/hash after release). Keep the old
