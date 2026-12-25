@@ -1,0 +1,16 @@
+# Only for the GameTest server, see build.gradle. Never shipped.
+modLoader="javafml"
+loaderVersion="[1,)"
+license="MIT"
+
+[[mods]]
+modId="layeredsecondmod"
+version="0.0.0"
+displayName="Second mod for Layered Blocks' tests"
+
+[[dependencies.layeredsecondmod]]
+    modId="layeredslopes"
+    type="required"
+    versionRange="[0.0.0,)"
+    ordering="AFTER"
+    side="BOTH"

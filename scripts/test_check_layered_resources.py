@@ -1,6 +1,6 @@
 import unittest
 
-from check_layered_resources import FACE_TEXTURES, check_face_textures, face_texture_errors, registered_material_names
+from check_layered_resources import FACE_TEXTURES, check_face_textures, face_texture_errors, full_blocks, layered_form_errors, registered_material_names
 
 SAMPLE_JAVA = """
 public static final DeferredBlock<LayeredBlock> LAYERED_STONE = registerLayered("layered_stone", Blocks.STONE);
@@ -48,6 +48,24 @@ class FaceTexturesTest(unittest.TestCase):
         errors = []
         check_face_textures(errors)
         self.assertEqual(errors, [])
+
+
+class LayeredFormTest(unittest.TestCase):
+    VALUES = {"minecraft:stone": "dynamicterrain:layered_stone",
+              "minecraft:obsidian": {"block": "dynamicterrain:layered_obsidian", "layers": 15},
+              "minecraft:grass_block": "dynamicterrain:layered_grass"}
+
+    def test_reads_the_vanilla_block_of_every_registration(self):
+        self.assertEqual(full_blocks(SAMPLE_JAVA), {"layered_stone": "minecraft:stone", "layered_obsidian": "minecraft:obsidian",
+                                                    "layered_grass": "minecraft:grass_block"})
+
+    def test_matching_map_passes(self):
+        self.assertEqual(layered_form_errors(SAMPLE_JAVA, self.VALUES), [])
+
+    def test_missing_wrong_and_unknown_entries_are_reported(self):
+        values = {"minecraft:dirt": "dynamicterrain:layered_stone", "minecraft:clay": "dynamicterrain:layered_clay",
+                  "minecraft:grass_block": "dynamicterrain:layered_grass"}
+        self.assertEqual(len(layered_form_errors(SAMPLE_JAVA, values)), 3)
 
 
 if __name__ == "__main__":

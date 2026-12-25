@@ -1,0 +1,33 @@
+package io.github.brooswitminecraft.layeredsecondmod;
+
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockBehaviour;
+import net.neoforged.bus.api.IEventBus;
+import net.neoforged.fml.common.Mod;
+import net.neoforged.neoforge.registries.DeferredBlock;
+import net.neoforged.neoforge.registries.DeferredRegister;
+
+/** A mod with a layered material of its own, made only from what docs/layer-api.md offers other mods. */
+@Mod(SecondMod.MODID)
+public final class SecondMod {
+    public static final String MODID = "layeredsecondmod";
+
+    private static final DeferredRegister.Blocks BLOCKS = DeferredRegister.createBlocks(MODID);
+    private static final DeferredRegister.Items ITEMS = DeferredRegister.createItems(MODID);
+
+    public static final DeferredBlock<Block> ASH_BLOCK =
+            BLOCKS.registerSimpleBlock("ash_block", BlockBehaviour.Properties.ofFullCopy(Blocks.GRAVEL));
+    public static final DeferredBlock<LayeredAshBlock> LAYERED_ASH = BLOCKS.registerBlock("layered_ash",
+            LayeredAshBlock::new, BlockBehaviour.Properties.ofFullCopy(Blocks.GRAVEL).noOcclusion());
+
+    static {
+        ITEMS.registerSimpleBlockItem(ASH_BLOCK);
+        ITEMS.registerSimpleBlockItem(LAYERED_ASH);
+    }
+
+    public SecondMod(IEventBus modBus) {
+        BLOCKS.register(modBus);
+        ITEMS.register(modBus);
+    }
+}
