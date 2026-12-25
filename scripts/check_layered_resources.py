@@ -20,6 +20,7 @@ ROOT = Path(__file__).resolve().parent.parent
 MOD_JAVA = ROOT / "src/main/java/io/github/brooswitminecraft/layeredslopes/LayeredSlopesMod.java"
 ASSETS = ROOT / "src/main/resources/assets/dynamicterrain"
 DATA = ROOT / "src/main/resources/data/minecraft/tags/block/mineable"
+LAYERED_FORM = ROOT / "src/main/resources/data/layeredslopes/data_maps/block/layered_form.json"
 MAX_LAYERS = 16
 # Soil whose vanilla block looks different on top, at the sides and below. Painting its top texture on
 # every face still loads fine, so only this check notices it. {material: (up, sides, down)}
@@ -40,6 +41,25 @@ def registered_material_names(java_text):
     if not names:
         raise SystemExit("found no registerLayered(...) calls -- regex is stale, or the file moved")
     return names
+
+
+def full_blocks(java_text):
+    """{material: the vanilla block its Java registration copies}"""
+    pairs = re.findall(r'(?:registerLayered(?:Snow)?|BLOCKS\.registerBlock)\("([a-z0-9_]+)",[^;]*?\(?Blocks\.([A-Z_]+)\)', java_text)
+    return {name: "minecraft:" + block.lower() for name, block in pairs}
+
+
+def layered_form_errors(java_text, values):
+    """Every material must be the layered form of exactly the block it was registered from."""
+    listed = {}
+    for full, form in values.items():
+        listed.setdefault(form if isinstance(form, str) else form["block"], []).append(full)
+    errors = []
+    for name, full in sorted(full_blocks(java_text).items()):
+        found = listed.pop(f"dynamicterrain:{name}", [])
+        if found != [full]:
+            errors.append(f"{name}: layered_form.json lists it for {found}, expected [{full!r}]")
+    return errors + [f"{name}: in layered_form.json but not registered" for name in sorted(listed)]
 
 
 def check_resources(name, errors):
@@ -111,12 +131,13 @@ def main():
     check_face_textures(errors)
     check_lang(names, errors)
     check_mineable_tags(names, errors)
+    errors += layered_form_errors(java_text, json.loads(LAYERED_FORM.read_text())["values"])
     if errors:
         print(f"FAIL: {len(errors)} resource/registry mismatch(es) across {len(names)} registered materials:")
         for error in errors:
             print(f"  - {error}")
         raise SystemExit(1)
-    print(f"OK: all {len(names)} registered layered materials have matching resources and a mineable tag.")
+    print(f"OK: all {len(names)} registered layered materials have matching resources, a mineable tag and an ordinary block.")
 
 
 if __name__ == "__main__":

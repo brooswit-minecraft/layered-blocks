@@ -2,13 +2,13 @@ import unittest
 
 from check_gametest_count import RuntimeEvidenceError, verify_runtime_log
 
-BATCH_HEADER = "Running test batch 'defaultBatch:0' (12 tests)...\n"
+BATCH_HEADER = "Running test batch 'defaultBatch:0' (13 tests)...\n"
 
 
 class CheckGameTestCountTest(unittest.TestCase):
     def test_exact_expected_count_passes(self):
-        log = BATCH_HEADER + "=== 12 GAME TESTS COMPLETE IN 1.5s ===\nAll 12 required tests passed :)"
-        self.assertEqual(verify_runtime_log(log), 12)
+        log = BATCH_HEADER + "=== 13 GAME TESTS COMPLETE IN 1.5s ===\nAll 13 required tests passed :)"
+        self.assertEqual(verify_runtime_log(log), 13)
 
     def test_zero_tests_fails_closed(self):
         with self.assertRaises(RuntimeEvidenceError):

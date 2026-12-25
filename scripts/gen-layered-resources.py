@@ -102,6 +102,15 @@ GRASS = {
     "layered_grass": ("Layered Grass", "shovel"),
 }
 
+# The ordinary block each material is the layered form of, where the name without "layered_" isn't it.
+FULL_BLOCKS = {
+    "layered_grass": "minecraft:grass_block",
+}
+# Ordinary blocks worth fewer than 16 layers: vanilla dirt path is one sixteenth lower than a full block.
+FULL_LAYERS = {
+    "layered_dirt_path": 15,
+}
+
 root = Path(__file__).resolve().parent.parent / "src/main/resources/assets" / MOD
 data = Path(__file__).resolve().parent.parent / "src/main/resources/data"
 
@@ -278,3 +287,9 @@ for tool in ("shovel", "pickaxe", "hoe"):
              + [n for n, spec in AXIS_TEXTURED.items() if spec[3] == tool])
     if names:
         write(data / f"minecraft/tags/block/mineable/{tool}.json", {"values": [f"{MOD}:{n}" for n in sorted(names)]})
+
+forms = {}
+for name in (*MATERIALS, *GRASS, *AXIS_TEXTURED):
+    full = FULL_BLOCKS.get(name, "minecraft:" + name.removeprefix("layered_"))
+    forms[full] = {"block": f"{MOD}:{name}", "layers": FULL_LAYERS[name]} if name in FULL_LAYERS else f"{MOD}:{name}"
+write(data / "layeredslopes/data_maps/block/layered_form.json", {"values": dict(sorted(forms.items()))})

@@ -22,6 +22,7 @@ import net.neoforged.neoforge.event.tick.ServerTickEvent;
 import net.neoforged.neoforge.registries.DeferredBlock;
 import net.neoforged.neoforge.registries.DeferredItem;
 import net.neoforged.neoforge.registries.DeferredRegister;
+import net.neoforged.neoforge.registries.datamaps.RegisterDataMapTypesEvent;
 
 import io.github.brooswitminecraft.layeredslopes.slanted.SlantedRampShapes;
 import io.github.brooswitminecraft.layeredslopes.slanted.SlantedSlopesConfig;
@@ -253,6 +254,7 @@ public class LayeredSlopesMod {
         ITEMS.register(modEventBus);
         LayeredSlopesAttachments.register(modEventBus);
         modEventBus.addListener(this::addCreative);
+        modEventBus.addListener(this::registerDataMaps);
         // MINECRAFT-625: opt-in switch for in-place slanted reshaping of the blocks above.
         // Must be SERVER (not COMMON): NeoForge's ConfigSync only transmits SERVER-type configs
         // to connecting clients, so this is the only registration that keeps a dedicated client's
@@ -323,6 +325,10 @@ public class LayeredSlopesMod {
                     + "be an undercount this tick",
                     boundaryCrossingCount);
         }
+    }
+
+    private void registerDataMaps(RegisterDataMapTypesEvent event) {
+        event.register(LayeredMaterials.LAYERED_FORM);
     }
 
     private void addCreative(BuildCreativeModeTabContentsEvent event) {

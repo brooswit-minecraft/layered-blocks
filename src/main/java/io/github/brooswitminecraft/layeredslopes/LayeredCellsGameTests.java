@@ -1,0 +1,142 @@
+package io.github.brooswitminecraft.layeredslopes;
+
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.gametest.framework.GameTest;
+import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.neoforged.neoforge.gametest.GameTestHolder;
+import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
+
+/** The API other mods move layers with: {@link LayeredMaterials} and {@link LayeredCells}, on a real server. */
+@GameTestHolder(LayeredSlopesMod.MODID)
+@PrefixGameTestTemplate(false)
+public final class LayeredCellsGameTests {
+    private static final int QUIET = Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE;
+
+    private LayeredCellsGameTests() {}
+
+    @GameTest(template = "flat_platform")
+    public static void layersMoveOneAtATimeAndAreNeverLostOrDoubled(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        BlockPos pos = helper.absolutePos(new BlockPos(1, 2, 1));
+        everyMaterialHasItsOrdinaryBlock(helper);
+        for (Anchor anchor : Anchor.values()) {
+            support(level, pos, anchor);
+            LayeredBlock glowstone = LayeredSlopesMod.LAYERED_GLOWSTONE.get();
+            drains(helper, level, pos, glowstone, anchor, Blocks.GLOWSTONE.defaultBlockState(), 16);
+            fills(helper, level, pos, glowstone, anchor);
+            drains(helper, level, pos, glowstone, anchor, level.getBlockState(pos), 16);
+        }
+        support(level, pos, Anchor.FLOOR);
+        // Dirt path is one sixteenth lower than a full block, so it only holds fifteen layers.
+        drains(helper, level, pos, LayeredSlopesMod.LAYERED_DIRT_PATH.get(), Anchor.FLOOR,
+                Blocks.DIRT_PATH.defaultBlockState(), 15);
+        keepsSharedProperties(helper, level, pos);
+        twoTakersShareOneLayer(helper, level, pos);
+        refusalsChangeNothing(helper, level, pos);
+        for (BlockPos used : new BlockPos[] {pos.above(), pos, pos.below()}) {
+            level.setBlock(used, Blocks.AIR.defaultBlockState(), QUIET);
+        }
+        helper.succeed();
+    }
+
+    private static void everyMaterialHasItsOrdinaryBlock(GameTestHelper helper) {
+        for (var holder : LayeredSlopesMod.BLOCKS.getEntries()) {
+            if (!(holder.get() instanceof LayeredBlock layered)) {
+                continue;
+            }
+            Block full = LayeredMaterials.fullBlockOf(layered).orElse(null);
+            helper.assertTrue(full != null, holder.getId() + " names no ordinary block");
+            LayeredForm form = LayeredMaterials.formOf(full.defaultBlockState()).orElseThrow();
+            helper.assertTrue(form.block() == layered && form.layers() == (full == Blocks.DIRT_PATH ? 15 : 16),
+                    BuiltInRegistries.BLOCK.getKey(full) + " must lead back to " + holder.getId() + ", got " + form);
+        }
+    }
+
+    /** Something below for a floor stack; something above and nothing below for a ceiling stack. */
+    private static void support(ServerLevel level, BlockPos pos, Anchor anchor) {
+        BlockState stone = Blocks.STONE.defaultBlockState();
+        BlockState air = Blocks.AIR.defaultBlockState();
+        level.setBlock(pos.below(), anchor.isCeiling() ? air : stone, QUIET);
+        level.setBlock(pos.above(), anchor.isCeiling() ? stone : air, QUIET);
+        level.setBlock(pos, air, QUIET);
+    }
+
+    private static void drains(GameTestHelper helper, ServerLevel level, BlockPos pos, LayeredBlock material,
+            Anchor anchor, BlockState start, int layers) {
+        level.setBlock(pos, start, QUIET);
+        for (int left = layers - 1; left >= 0; left--) {
+            helper.assertTrue(LayeredCells.takeLayer(level, pos, material), "no layer taken with " + (left + 1) + " left of " + start);
+            BlockState now = level.getBlockState(pos);
+            helper.assertTrue(left == 0 ? now.isAir() : now.equals(material.defaultBlockState()
+                    .setValue(LayeredBlock.ANCHOR, anchor).setValue(LayeredBlock.LAYERS, left)),
+                    "expected " + left + " " + anchor + " layers of " + material + ", got " + now);
+        }
+        helper.assertFalse(LayeredCells.takeLayer(level, pos, material), "took a layer from nothing");
+    }
+
+    private static void fills(GameTestHelper helper, ServerLevel level, BlockPos pos, LayeredBlock material, Anchor anchor) {
+        BlockState above = level.getBlockState(pos.above());
+        BlockState below = level.getBlockState(pos.below());
+        for (int layers = 1; layers <= 16; layers++) {
+            helper.assertTrue(LayeredCells.addLayer(level, pos, material, anchor), "layer " + layers + " refused");
+            BlockState now = level.getBlockState(pos);
+            helper.assertTrue(now.is(material) && now.getValue(LayeredBlock.LAYERS) == layers
+                    && now.getValue(LayeredBlock.ANCHOR) == anchor, "expected " + layers + " " + anchor + " layers, got " + now);
+        }
+        helper.assertFalse(LayeredCells.addLayer(level, pos, material, anchor), "a full stack took a seventeenth layer");
+        helper.assertTrue(level.getBlockState(pos.above()).equals(above) && level.getBlockState(pos.below()).equals(below),
+                "adding spilled into another cell");
+    }
+
+    private static void keepsSharedProperties(GameTestHelper helper, ServerLevel level, BlockPos pos) {
+        level.setBlock(pos, Blocks.GRASS_BLOCK.defaultBlockState().setValue(BlockStateProperties.SNOWY, true), QUIET);
+        for (int left = 15; left >= 14; left--) {
+            helper.assertTrue(LayeredCells.takeLayer(level, pos, LayeredSlopesMod.LAYERED_GRASS.get()), "no layer of snowy grass");
+            BlockState now = level.getBlockState(pos);
+            helper.assertTrue(now.getValue(LayeredBlock.LAYERS) == left && now.getValue(BlockStateProperties.SNOWY),
+                    "snowy grass lost its snow or a layer: " + now);
+        }
+    }
+
+    private static void twoTakersShareOneLayer(GameTestHelper helper, ServerLevel level, BlockPos pos) {
+        LayeredBlock glowstone = LayeredSlopesMod.LAYERED_GLOWSTONE.get();
+        level.setBlock(pos, glowstone.defaultBlockState(), QUIET);
+        helper.assertTrue(LayeredCells.canTakeLayer(level, pos, glowstone), "first taker sees the layer");
+        helper.assertTrue(LayeredCells.canTakeLayer(level, pos, glowstone), "second taker sees the same layer");
+        boolean first = LayeredCells.takeLayer(level, pos, glowstone);
+        boolean second = LayeredCells.takeLayer(level, pos, glowstone);
+        helper.assertTrue(first && !second, "one layer was spent twice");
+    }
+
+    private static void refusalsChangeNothing(GameTestHelper helper, ServerLevel level, BlockPos pos) {
+        LayeredBlock dirt = LayeredSlopesMod.LAYERED_DIRT.get();
+        BlockState[] others = {
+            Blocks.STONE.defaultBlockState(), Blocks.SLIME_BLOCK.defaultBlockState(), Blocks.OAK_PLANKS.defaultBlockState(),
+            Blocks.SHORT_GRASS.defaultBlockState(), Blocks.SNOW.defaultBlockState(), Blocks.WATER.defaultBlockState(),
+            LayeredSlopesMod.LAYERED_SAND.get().defaultBlockState(),
+            dirt.defaultBlockState().setValue(LayeredBlock.ANCHOR, Anchor.CEILING),
+        };
+        for (BlockState other : others) {
+            level.setBlock(pos, other, QUIET);
+            boolean moved = LayeredCells.addLayer(level, pos, dirt, Anchor.FLOOR)
+                    || !other.is(dirt) && LayeredCells.takeLayer(level, pos, dirt);
+            helper.assertTrue(!moved && level.getBlockState(pos).equals(other), "changed " + other);
+        }
+        // Nothing to rest on or hang from, and a ceiling with a floor right below it.
+        level.setBlock(pos, Blocks.AIR.defaultBlockState(), QUIET);
+        helper.assertFalse(LayeredCells.addLayer(level, pos, dirt, Anchor.CEILING), "a ceiling layer over a floor would drop to it");
+        level.setBlock(pos.below(), Blocks.AIR.defaultBlockState(), QUIET);
+        for (Anchor anchor : Anchor.values()) {
+            helper.assertFalse(LayeredCells.addLayer(level, pos, dirt, anchor), "a layer started in mid air");
+        }
+        BlockPos unloaded = pos.offset(1_000_000, 0, 0);
+        helper.assertFalse(LayeredCells.addLayer(level, unloaded, dirt, Anchor.FLOOR)
+                || LayeredCells.takeLayer(level, unloaded, dirt) || level.isLoaded(unloaded), "touched an unloaded chunk");
+    }
+}

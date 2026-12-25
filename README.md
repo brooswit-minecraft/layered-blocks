@@ -20,6 +20,9 @@ in the companion mod
 [Layered Block Generation](https://github.com/brooswit-minecraft/layered-block-generation)
 (formerly Smooth Slopes; MINECRAFT-500), which depends on this mod in turn.
 
+Another mod can add its own layered materials and move single layers of any material: see
+[docs/layer-api.md](docs/layer-api.md).
+
 ## Install / upgrade pairing
 
 Runs fully standalone: nothing here requires Dynamic Terrain or any
