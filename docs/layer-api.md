@@ -1,7 +1,8 @@
 # Using layers from another mod
 
 Everything here is in `io.github.brooswitminecraft.layeredslopes` and works for the layered blocks of
-any mod, on the floor and on the ceiling. A mod that uses it needs only Layered Blocks.
+any mod, on the floor, on the ceiling and, for materials with a wall form, on walls. A mod that uses it
+needs only Layered Blocks.
 
 ## Add a material
 
@@ -24,13 +25,38 @@ If the material also exists as an ordinary block, say so in
 `layers` is how many layers the ordinary block is worth, 16 if left out. NeoForge merges this file from
 every mod and data pack. Being listed converts nothing in a world by itself.
 
+### On walls
+
+Layers on walls are a block of their own, so the layered block and every state of it in old worlds stay as
+they are. Dirt, glowstone and slime have one. To give yours one, register a `LayeredSideBlock` (or your own
+subclass) with the layered block as its material, without an item:
+
+```java
+BLOCKS.registerBlock("layered_ash_side", properties -> new LayeredSideBlock(LAYERED_ASH, properties), ...);
+```
+
+It needs a blockstate over `support` (`north`, `east`, `south`, `west`: from the layers to their wall) and
+`layers`, and 16 models. Nothing else has to be listed. Its item, name and drops are the layered block's.
+The same item places it when a player clicks the side of a wall.
+
+Wall layers start only on a full, solid wall face next to air, and they are always flat. If the wall goes, or
+something without such a face takes its place (a fence, a ladder, a slab), they turn into the same number of
+floor or ceiling layers in their cell, which then settle or fall. One thing may be thinner than a full wall:
+anything `LayeredMaterials.formOf` knows, so taking a layer from a wall doesn't strip its coat. Fluids and
+other blocks don't replace them.
+
+A mod that moves fluids without asking the block in the way (`canBeReplaced`, `LiquidBlockContainer`) has
+to be told about `LayeredSideBlock` as well as `LayeredBlock`: neither class extends the other.
+
 ## Look up a material
 
 - `LayeredMaterials.formOf(BlockState)`: the layered block and the number of layers in that state, for a
-  layered block or an ordinary block that has one. Empty for anything else.
+  layered block, on a wall too, or an ordinary block that has one. Empty for anything else.
 - `LayeredMaterials.fullBlockOf(LayeredBlock)`: the ordinary block of that material, if there is one.
+- `LayeredMaterials.sideOf(LayeredBlock)`: the block for that material on walls, if any mod registered one.
 
-Both find nothing before a world's data is loaded.
+The first two find nothing before a world's data is loaded. `sideOf` works once all blocks are registered,
+from common setup on.
 
 ## Move one layer
 
@@ -43,6 +69,10 @@ On the server thread, with a `ServerLevel`:
   it would stay put.
 - `LayeredCells.moveLayer(level, from, to, material, anchor)`: one layer from one cell to another. Both
   cells change or neither does.
+- `addLayer(level, pos, material, support)` and `moveLayer(level, from, to, material, support)`: the same with
+  a `Direction` from the cell to what holds the layer. `DOWN` is the floor, `UP` the ceiling, and the other
+  four are walls. They answer `false` for a wall if the material has no wall form. `takeLayer` needs no
+  direction.
 - `canTakeLayer`, `canAddLayer` and `canMoveLayer`: the same question without changing anything.
 
 Each returns `true` only if exactly one layer moved, and otherwise changes nothing. Spend or hand out
@@ -74,6 +104,7 @@ stack is what the target rests on or hangs from, `canAddLayer` says yes, the tak
 and the add then fails: one layer lost. `moveLayer` judges the target as it will be without the layer.
 That goes for a stack that is there already as well as for an empty cell: it says no if the target would
 fall or turn over once the layer has left.
+It also says no to a wall that isn't a full, solid face any more without that layer.
 
 When the other side isn't a layer (gas, an item, a counter), do the step that can fail last:
 

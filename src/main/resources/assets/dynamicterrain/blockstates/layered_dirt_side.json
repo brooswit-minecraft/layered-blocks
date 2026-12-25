@@ -1,0 +1,244 @@
+{
+  "variants": {
+    "layers=1,support=north": {
+      "model": "dynamicterrain:block/layered_dirt_side_1"
+    },
+    "layers=2,support=north": {
+      "model": "dynamicterrain:block/layered_dirt_side_2"
+    },
+    "layers=3,support=north": {
+      "model": "dynamicterrain:block/layered_dirt_side_3"
+    },
+    "layers=4,support=north": {
+      "model": "dynamicterrain:block/layered_dirt_side_4"
+    },
+    "layers=5,support=north": {
+      "model": "dynamicterrain:block/layered_dirt_side_5"
+    },
+    "layers=6,support=north": {
+      "model": "dynamicterrain:block/layered_dirt_side_6"
+    },
+    "layers=7,support=north": {
+      "model": "dynamicterrain:block/layered_dirt_side_7"
+    },
+    "layers=8,support=north": {
+      "model": "dynamicterrain:block/layered_dirt_side_8"
+    },
+    "layers=9,support=north": {
+      "model": "dynamicterrain:block/layered_dirt_side_9"
+    },
+    "layers=10,support=north": {
+      "model": "dynamicterrain:block/layered_dirt_side_10"
+    },
+    "layers=11,support=north": {
+      "model": "dynamicterrain:block/layered_dirt_side_11"
+    },
+    "layers=12,support=north": {
+      "model": "dynamicterrain:block/layered_dirt_side_12"
+    },
+    "layers=13,support=north": {
+      "model": "dynamicterrain:block/layered_dirt_side_13"
+    },
+    "layers=14,support=north": {
+      "model": "dynamicterrain:block/layered_dirt_side_14"
+    },
+    "layers=15,support=north": {
+      "model": "dynamicterrain:block/layered_dirt_side_15"
+    },
+    "layers=16,support=north": {
+      "model": "dynamicterrain:block/layered_dirt_side_16"
+    },
+    "layers=1,support=east": {
+      "model": "dynamicterrain:block/layered_dirt_side_1",
+      "y": 90
+    },
+    "layers=2,support=east": {
+      "model": "dynamicterrain:block/layered_dirt_side_2",
+      "y": 90
+    },
+    "layers=3,support=east": {
+      "model": "dynamicterrain:block/layered_dirt_side_3",
+      "y": 90
+    },
+    "layers=4,support=east": {
+      "model": "dynamicterrain:block/layered_dirt_side_4",
+      "y": 90
+    },
+    "layers=5,support=east": {
+      "model": "dynamicterrain:block/layered_dirt_side_5",
+      "y": 90
+    },
+    "layers=6,support=east": {
+      "model": "dynamicterrain:block/layered_dirt_side_6",
+      "y": 90
+    },
+    "layers=7,support=east": {
+      "model": "dynamicterrain:block/layered_dirt_side_7",
+      "y": 90
+    },
+    "layers=8,support=east": {
+      "model": "dynamicterrain:block/layered_dirt_side_8",
+      "y": 90
+    },
+    "layers=9,support=east": {
+      "model": "dynamicterrain:block/layered_dirt_side_9",
+      "y": 90
+    },
+    "layers=10,support=east": {
+      "model": "dynamicterrain:block/layered_dirt_side_10",
+      "y": 90
+    },
+    "layers=11,support=east": {
+      "model": "dynamicterrain:block/layered_dirt_side_11",
+      "y": 90
+    },
+    "layers=12,support=east": {
+      "model": "dynamicterrain:block/layered_dirt_side_12",
+      "y": 90
+    },
+    "layers=13,support=east": {
+      "model": "dynamicterrain:block/layered_dirt_side_13",
+      "y": 90
+    },
+    "layers=14,support=east": {
+      "model": "dynamicterrain:block/layered_dirt_side_14",
+      "y": 90
+    },
+    "layers=15,support=east": {
+      "model": "dynamicterrain:block/layered_dirt_side_15",
+      "y": 90
+    },
+    "layers=16,support=east": {
+      "model": "dynamicterrain:block/layered_dirt_side_16",
+      "y": 90
+    },
+    "layers=1,support=south": {
+      "model": "dynamicterrain:block/layered_dirt_side_1",
+      "y": 180
+    },
+    "layers=2,support=south": {
+      "model": "dynamicterrain:block/layered_dirt_side_2",
+      "y": 180
+    },
+    "layers=3,support=south": {
+      "model": "dynamicterrain:block/layered_dirt_side_3",
+      "y": 180
+    },
+    "layers=4,support=south": {
+      "model": "dynamicterrain:block/layered_dirt_side_4",
+      "y": 180
+    },
+    "layers=5,support=south": {
+      "model": "dynamicterrain:block/layered_dirt_side_5",
+      "y": 180
+    },
+    "layers=6,support=south": {
+      "model": "dynamicterrain:block/layered_dirt_side_6",
+      "y": 180
+    },
+    "layers=7,support=south": {
+      "model": "dynamicterrain:block/layered_dirt_side_7",
+      "y": 180
+    },
+    "layers=8,support=south": {
+      "model": "dynamicterrain:block/layered_dirt_side_8",
+      "y": 180
+    },
+    "layers=9,support=south": {
+      "model": "dynamicterrain:block/layered_dirt_side_9",
+      "y": 180
+    },
+    "layers=10,support=south": {
+      "model": "dynamicterrain:block/layered_dirt_side_10",
+      "y": 180
+    },
+    "layers=11,support=south": {
+      "model": "dynamicterrain:block/layered_dirt_side_11",
+      "y": 180
+    },
+    "layers=12,support=south": {
+      "model": "dynamicterrain:block/layered_dirt_side_12",
+      "y": 180
+    },
+    "layers=13,support=south": {
+      "model": "dynamicterrain:block/layered_dirt_side_13",
+      "y": 180
+    },
+    "layers=14,support=south": {
+      "model": "dynamicterrain:block/layered_dirt_side_14",
+      "y": 180
+    },
+    "layers=15,support=south": {
+      "model": "dynamicterrain:block/layered_dirt_side_15",
+      "y": 180
+    },
+    "layers=16,support=south": {
+      "model": "dynamicterrain:block/layered_dirt_side_16",
+      "y": 180
+    },
+    "layers=1,support=west": {
+      "model": "dynamicterrain:block/layered_dirt_side_1",
+      "y": 270
+    },
+    "layers=2,support=west": {
+      "model": "dynamicterrain:block/layered_dirt_side_2",
+      "y": 270
+    },
+    "layers=3,support=west": {
+      "model": "dynamicterrain:block/layered_dirt_side_3",
+      "y": 270
+    },
+    "layers=4,support=west": {
+      "model": "dynamicterrain:block/layered_dirt_side_4",
+      "y": 270
+    },
+    "layers=5,support=west": {
+      "model": "dynamicterrain:block/layered_dirt_side_5",
+      "y": 270
+    },
+    "layers=6,support=west": {
+      "model": "dynamicterrain:block/layered_dirt_side_6",
+      "y": 270
+    },
+    "layers=7,support=west": {
+      "model": "dynamicterrain:block/layered_dirt_side_7",
+      "y": 270
+    },
+    "layers=8,support=west": {
+      "model": "dynamicterrain:block/layered_dirt_side_8",
+      "y": 270
+    },
+    "layers=9,support=west": {
+      "model": "dynamicterrain:block/layered_dirt_side_9",
+      "y": 270
+    },
+    "layers=10,support=west": {
+      "model": "dynamicterrain:block/layered_dirt_side_10",
+      "y": 270
+    },
+    "layers=11,support=west": {
+      "model": "dynamicterrain:block/layered_dirt_side_11",
+      "y": 270
+    },
+    "layers=12,support=west": {
+      "model": "dynamicterrain:block/layered_dirt_side_12",
+      "y": 270
+    },
+    "layers=13,support=west": {
+      "model": "dynamicterrain:block/layered_dirt_side_13",
+      "y": 270
+    },
+    "layers=14,support=west": {
+      "model": "dynamicterrain:block/layered_dirt_side_14",
+      "y": 270
+    },
+    "layers=15,support=west": {
+      "model": "dynamicterrain:block/layered_dirt_side_15",
+      "y": 270
+    },
+    "layers=16,support=west": {
+      "model": "dynamicterrain:block/layered_dirt_side_16",
+      "y": 270
+    }
+  }
+}

@@ -124,6 +124,7 @@ jobs:
             run-acceptance-client/client-acceptance-*.json
             run-acceptance-client/client-acceptance-slopes.png
             run-acceptance-client/client-acceptance-slope-sides.png
+            run-acceptance-client/client-acceptance-walls.png
             run-acceptance-client/client-acceptance-failure.txt
             run-acceptance-client/logs/latest.log
             run-acceptance-client/crash-reports/
@@ -157,11 +158,11 @@ jobs:
             client: build/join-check-cache/layeredslopes-0.9.0.jar
             expect: "false"
             previous_client: true
-            registry_missing: "dynamicterrain:layered_polished_blackstone_bricks,dynamicterrain:layered_cracked_polished_blackstone_bricks,dynamicterrain:layered_slime_block"
+            registry_missing: "dynamicterrain:layered_polished_blackstone_bricks,dynamicterrain:layered_cracked_polished_blackstone_bricks,dynamicterrain:layered_slime_block,block:dynamicterrain:layered_dirt_side,block:dynamicterrain:layered_glowstone_side,block:dynamicterrain:layered_slime_block_side"
           - scenario: base-fresh-old-client
             client: old
             expect: "false"
-            registry_missing: "dynamicterrain:layered_sculk,dynamicterrain:layered_warped_nylium,dynamicterrain:layered_crimson_nylium,dynamicterrain:layered_glowstone,dynamicterrain:layered_bedrock,dynamicterrain:layered_polished_blackstone_bricks,dynamicterrain:layered_cracked_polished_blackstone_bricks,dynamicterrain:layered_slime_block"
+            registry_missing: "dynamicterrain:layered_sculk,dynamicterrain:layered_warped_nylium,dynamicterrain:layered_crimson_nylium,dynamicterrain:layered_glowstone,dynamicterrain:layered_bedrock,dynamicterrain:layered_polished_blackstone_bricks,dynamicterrain:layered_cracked_polished_blackstone_bricks,dynamicterrain:layered_slime_block,block:dynamicterrain:layered_dirt_side,block:dynamicterrain:layered_glowstone_side,block:dynamicterrain:layered_slime_block_side"
           - scenario: legacy-true-new-client
             client: build/libs/layeredslopes-0.0.0.jar
             expect: "true"
@@ -174,14 +175,14 @@ jobs:
             server_config_location: world
             seed_old_world: "true"
             previous_client: true
-            registry_missing: "dynamicterrain:layered_polished_blackstone_bricks,dynamicterrain:layered_cracked_polished_blackstone_bricks,dynamicterrain:layered_slime_block"
+            registry_missing: "dynamicterrain:layered_polished_blackstone_bricks,dynamicterrain:layered_cracked_polished_blackstone_bricks,dynamicterrain:layered_slime_block,block:dynamicterrain:layered_dirt_side,block:dynamicterrain:layered_glowstone_side,block:dynamicterrain:layered_slime_block_side"
           - scenario: legacy-true-old-client
             client: old
             expect: "true"
             server_config: "true"
             server_config_location: world
             seed_old_world: "true"
-            registry_missing: "dynamicterrain:layered_sculk,dynamicterrain:layered_warped_nylium,dynamicterrain:layered_crimson_nylium,dynamicterrain:layered_glowstone,dynamicterrain:layered_bedrock,dynamicterrain:layered_polished_blackstone_bricks,dynamicterrain:layered_cracked_polished_blackstone_bricks,dynamicterrain:layered_slime_block"
+            registry_missing: "dynamicterrain:layered_sculk,dynamicterrain:layered_warped_nylium,dynamicterrain:layered_crimson_nylium,dynamicterrain:layered_glowstone,dynamicterrain:layered_bedrock,dynamicterrain:layered_polished_blackstone_bricks,dynamicterrain:layered_cracked_polished_blackstone_bricks,dynamicterrain:layered_slime_block,block:dynamicterrain:layered_dirt_side,block:dynamicterrain:layered_glowstone_side,block:dynamicterrain:layered_slime_block_side"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v5

@@ -1,6 +1,11 @@
+import json
+import shutil
+import tempfile
 import unittest
+from pathlib import Path
 
-from check_layered_resources import FACE_TEXTURES, check_face_textures, face_texture_errors, full_blocks, layered_form_errors, registered_material_names
+from check_layered_resources import (ASSETS, FACE_TEXTURES, MOD_JAVA, check_face_textures, check_sides, face_texture_errors,
+                                     full_blocks, layered_form_errors, registered_material_names, registered_sides)
 
 SAMPLE_JAVA = """
 public static final DeferredBlock<LayeredBlock> LAYERED_STONE = registerLayered("layered_stone", Blocks.STONE);
@@ -66,6 +71,44 @@ class LayeredFormTest(unittest.TestCase):
         values = {"minecraft:dirt": "dynamicterrain:layered_stone", "minecraft:clay": "dynamicterrain:layered_clay",
                   "minecraft:grass_block": "dynamicterrain:layered_grass"}
         self.assertEqual(len(layered_form_errors(SAMPLE_JAVA, values)), 3)
+
+
+class SidesTest(unittest.TestCase):
+    SIDES = {"layered_dirt_side": "layered_dirt", "layered_glowstone_side": "layered_glowstone",
+             "layered_slime_block_side": "layered_slime_block"}
+
+    def test_reads_every_wall_block_and_leaves_the_materials_alone(self):
+        java_text = MOD_JAVA.read_text()
+        self.assertEqual(registered_sides(java_text), self.SIDES)
+        self.assertFalse(set(self.SIDES) & registered_material_names(java_text))
+        self.assertFalse(set(self.SIDES) & set(full_blocks(java_text)))
+
+    def test_generated_files_match(self):
+        errors = []
+        check_sides(self.SIDES, errors)
+        self.assertEqual(errors, [])
+
+    def test_wrong_wall_wrong_look_missing_model_and_own_item_are_reported(self):
+        with tempfile.TemporaryDirectory() as folder:
+            assets = Path(folder) / "assets"
+            shutil.copytree(ASSETS, assets)
+
+            def change(name, edit):
+                path = assets / name
+                content = json.loads(path.read_text())
+                edit(content)
+                path.write_text(json.dumps(content))
+
+            change("blockstates/layered_dirt_side.json",
+                   lambda c: c["variants"]["layers=3,support=east"].update(y=270))
+            change("models/block/layered_glowstone_side_2.json", lambda c: c["textures"].update(all="minecraft:block/dirt"))
+            change("models/block/layered_glowstone_side_4.json", lambda c: c["elements"][0].update(to=[16, 4, 16]))
+            change("models/block/layered_slime_block_side_5.json", lambda c: c.pop("render_type"))
+            (assets / "models/block/layered_slime_block_side_16.json").unlink()
+            (assets / "models/item/layered_dirt_side.json").write_text("{}")
+            errors = []
+            check_sides(self.SIDES, errors, assets)
+        self.assertEqual(len(errors), 6, errors)
 
 
 if __name__ == "__main__":

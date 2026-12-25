@@ -5,16 +5,19 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.Screenshot;
+import net.minecraft.client.renderer.RenderType;
 import net.minecraft.core.Direction;
 import net.minecraft.util.RandomSource;
 import net.neoforged.neoforge.client.model.IQuadTransformer;
 import net.neoforged.neoforge.client.model.data.ModelData;
 import net.neoforged.neoforge.common.util.TriState;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import net.minecraft.core.BlockPos;
+import net.minecraft.world.level.EmptyBlockGetter;
 import net.minecraft.world.level.GrassColor;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
@@ -40,9 +43,13 @@ public final class AcceptanceClient {
         ticks++;
         if (ticks == 45) { mc.options.hideGui = true; mc.getToasts().clear(); }
         // Give chunks/biomes time to load around the player before sampling the tint.
-        if (ticks != 60 && ticks != 100) return;
+        if (ticks != 60 && ticks != 100 && ticks != 140) return;
         try {
             if (ticks == 100) {
+                slopeSides(mc);
+                return;
+            }
+            if (ticks == 140) {
                 finish(mc);
                 return;
             }
@@ -96,16 +103,88 @@ public final class AcceptanceClient {
     }
 
     /** Second view: the open sides of slopes. The picture is taken before the check so a failing run keeps it. */
-    private static void finish(Minecraft mc) throws IOException {
+    private static void slopeSides(Minecraft mc) throws IOException {
         try (var screenshot = Screenshot.takeScreenshot(mc.getMainRenderTarget())) {
             screenshot.writeToFile(Path.of("client-acceptance-slope-sides.png"));
         }
         verifySlopeSides(mc);
+        // Turn west to the cells of AcceptanceServer#prepareWalls; photographed at tick 140.
+        mc.player.setYRot(90f);
+        mc.player.setXRot(0f);
+    }
+
+    /** Third view: layers on walls. */
+    private static void finish(Minecraft mc) throws IOException {
+        try (var screenshot = Screenshot.takeScreenshot(mc.getMainRenderTarget())) {
+            screenshot.writeToFile(Path.of("client-acceptance-walls.png"));
+        }
+        verifyWalls(mc);
         Files.writeString(Path.of("client-acceptance-result.json"),
                 "{\"passed\":true,\"client_classloading\":true,\"grass_tint_rendered\":true,\"continuous_slope_lighting\":true,"
-                        + "\"slope_side_textures\":true,\"tint_color\":\"0x" + Integer.toHexString(tintColor) + "\"}");
+                        + "\"slope_side_textures\":true,\"wall_layers\":true,\"tint_color\":\"0x" + Integer.toHexString(tintColor) + "\"}");
         LayeredSlopesMod.LOGGER.info("LAYERED_ACCEPTANCE_PASS color=0x{}", Integer.toHexString(tintColor));
         mc.stop();
+    }
+
+    /**
+     * Layers on walls: they reach the client on all four walls, and every state of every wall block is drawn
+     * exactly where its shape is, with its own textures; slime see-through.
+     */
+    private static void verifyWalls(Minecraft mc) {
+        LayeredSideBlock[] sides = {LayeredSlopesMod.LAYERED_DIRT_SIDE.get(), LayeredSlopesMod.LAYERED_SLIME_BLOCK_SIDE.get(),
+                LayeredSlopesMod.LAYERED_GLOWSTONE_SIDE.get()};
+        Map<Direction, BlockPos> placed = Map.of(Direction.WEST, new BlockPos(-2, 101, 0), Direction.NORTH, new BlockPos(-1, 101, -1),
+                Direction.SOUTH, new BlockPos(-1, 101, 1), Direction.EAST, new BlockPos(0, 101, 2));
+        placed.forEach((support, lowest) -> {
+            for (int i = 0; i < sides.length; i++) {
+                var expected = sides[i].defaultBlockState().setValue(LayeredSideBlock.SUPPORT, support)
+                        .setValue(LayeredSideBlock.LAYERS, 3 + 2 * i);
+                var state = mc.level.getBlockState(lowest.above(i));
+                if (state != expected) {
+                    throw new IllegalStateException("Expected " + expected + " at " + lowest.above(i) + ", got " + state);
+                }
+            }
+        });
+        int checked = 0;
+        for (LayeredSideBlock side : sides) {
+            for (var state : side.getStateDefinition().getPossibleStates()) {
+                var model = mc.getBlockRenderer().getBlockModel(state);
+                float[] low = {9f, 9f, 9f};
+                float[] high = {-9f, -9f, -9f};
+                List<Direction> directions = new ArrayList<>(List.of(Direction.values()));
+                directions.add(null);
+                for (Direction direction : directions) {
+                    for (var quad : model.getQuads(state, direction, RandomSource.create(1), ModelData.EMPTY, null)) {
+                        if (quad.getSprite().contents().name().getPath().equals("missingno")) {
+                            throw new IllegalStateException("Missing texture on " + state);
+                        }
+                        for (int i = 0; i < 4; i++) {
+                            for (int axis = 0; axis < 3; axis++) {
+                                float at = value(quad.getVertices(), i, IQuadTransformer.POSITION + axis);
+                                low[axis] = Math.min(low[axis], at);
+                                high[axis] = Math.max(high[axis], at);
+                            }
+                        }
+                    }
+                }
+                var box = state.getShape(EmptyBlockGetter.INSTANCE, BlockPos.ZERO).bounds();
+                double[] shape = {box.minX, box.minY, box.minZ, box.maxX, box.maxY, box.maxZ};
+                for (int axis = 0; axis < 3; axis++) {
+                    if (Math.abs(low[axis] - shape[axis]) > 0.001 || Math.abs(high[axis] - shape[axis + 3]) > 0.001) {
+                        throw new IllegalStateException(state + " is drawn from " + Arrays.toString(low) + " to "
+                                + Arrays.toString(high) + ", but its shape is " + box);
+                    }
+                }
+                boolean seeThrough = model.getRenderTypes(state, RandomSource.create(1), ModelData.EMPTY).contains(RenderType.translucent());
+                if (seeThrough != (side == LayeredSlopesMod.LAYERED_SLIME_BLOCK_SIDE.get())) {
+                    throw new IllegalStateException(state + (seeThrough ? " is" : " isn't") + " drawn see-through");
+                }
+                checked++;
+            }
+        }
+        // Three materials, four walls, sixteen thicknesses.
+        if (checked != 3 * 4 * 16) throw new IllegalStateException("Unexpected number of wall states: " + checked);
+        LayeredSlopesMod.LOGGER.info("LAYERED_WALLS_PASS states={}", checked);
     }
 
     /**

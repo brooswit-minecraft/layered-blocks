@@ -6,8 +6,11 @@ import io.github.brooswitminecraft.layeredslopes.LayeredCells;
 import io.github.brooswitminecraft.layeredslopes.LayeredCellsGameTests;
 import io.github.brooswitminecraft.layeredslopes.LayeredForm;
 import io.github.brooswitminecraft.layeredslopes.LayeredMaterials;
+import io.github.brooswitminecraft.layeredslopes.LayeredSideBlock;
+import io.github.brooswitminecraft.layeredslopes.LayeredSideGameTests;
 import io.github.brooswitminecraft.layeredslopes.LayeredSlopesMod;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.server.level.ServerLevel;
@@ -280,5 +283,140 @@ public final class SecondModGameTests {
         ServerLevel level = helper.getLevel();
         helper.assertTrue(!done && level.getBlockState(first) == firstBefore && level.getBlockState(second) == secondBefore,
                 what + (done ? ", and it counted: " : ", and wasn't undone: ") + level.getBlockState(first) + ", " + level.getBlockState(second));
+    }
+
+    /** Ash between a floor and all four walls, where either cell refuses the change, rewrites it or edits the other. */
+    @GameTest(template = "flat_platform", templateNamespace = LayeredSlopesMod.MODID)
+    public static void anotherModsWallLayersRefuseWithoutLoss(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        LayeredAshBlock ash = SecondMod.LAYERED_ASH.get();
+        helper.assertTrue(SecondMod.lookedUpEarly, "control: this mod asked for a wall form before it registered its own");
+        helper.assertTrue(LayeredMaterials.sideOf(ash).orElse(null) == SecondMod.LAYERED_ASH_SIDE.get(),
+                "ash on walls is " + LayeredMaterials.sideOf(ash));
+        LayeredSideGameTests.movesBetweenFloorAndWalls(helper, ash);
+        LayeredSideGameTests.lastLayerCantHoldUpItsOwnTargetOnAWall(helper, ash);
+
+        BlockState air = Blocks.AIR.defaultBlockState();
+        BlockPos onWall = helper.absolutePos(new BlockPos(1, 2, 1));
+        for (Direction support : Direction.Plane.HORIZONTAL) {
+            BlockPos onFloor = onWall.relative(support.getOpposite());
+            level.setBlock(onWall.relative(support), Blocks.STONE.defaultBlockState(), QUIET);
+            level.setBlock(onFloor.below(), Blocks.STONE.defaultBlockState(), QUIET);
+            for (Place[] move : new Place[][] {
+                    {new Place(onFloor, Direction.DOWN), new Place(onWall, support)},
+                    {new Place(onWall, support), new Place(onFloor, Direction.DOWN)}}) {
+                for (int had : new int[] {1, 3, 16}) {
+                    for (int there : new int[] {0, 3, 15}) {
+                        refusesOnAWall(helper, ash, move[0], had, move[1], there);
+                        rewritesOnAWall(helper, ash, move[0], had, move[1], there);
+                    }
+                }
+                competesOnAWall(helper, ash, move[0], move[1]);
+            }
+            for (BlockPos used : new BlockPos[] {onWall, onFloor, onWall.relative(support), onFloor.below()}) {
+                level.setBlock(used, air, QUIET);
+            }
+        }
+        helper.succeed();
+    }
+
+    /** A cell and the direction to what holds its layers. */
+    private record Place(BlockPos pos, Direction support) {
+        BlockState with(int layers) {
+            if (layers == 0) {
+                return Blocks.AIR.defaultBlockState();
+            }
+            return support.getAxis().isVertical() ? layers(Anchor.FLOOR, layers)
+                    : SecondMod.LAYERED_ASH_SIDE.get().defaultBlockState()
+                            .setValue(LayeredSideBlock.SUPPORT, support).setValue(LayeredSideBlock.LAYERS, layers);
+        }
+    }
+
+    /** Sets both cells, moves a layer and expects it to fail with both cells as they were. */
+    private static void failsToMove(GameTestHelper helper, String what, LayeredAshBlock ash, Place from, int had, Place to, int there) {
+        ServerLevel level = helper.getLevel();
+        boolean moved = LayeredCells.moveLayer(level, from.pos, to.pos, ash, to.support);
+        LayeredAshBlock.refusesAt = null;
+        LayeredAshBlock.placed = null;
+        LayeredAshBlock.besideChanged = null;
+        expect(helper, had + " layers to " + there + " on " + to.support + ", " + what, moved, from.pos, from.with(had), to.pos, to.with(there));
+    }
+
+    private static void put(GameTestHelper helper, Place from, int had, Place to, int there) {
+        helper.getLevel().setBlock(from.pos, from.with(had), QUIET);
+        helper.getLevel().setBlock(to.pos, to.with(there), QUIET);
+    }
+
+    private static void refusesOnAWall(GameTestHelper helper, LayeredAshBlock ash, Place from, int had, Place to, int there) {
+        ServerLevel level = helper.getLevel();
+        put(helper, from, had, to, there);
+        LayeredAshBlock.refusesAt = from.pos;
+        helper.assertFalse(LayeredCells.takeLayer(level, from.pos, ash), "a refused take counted");
+        failsToMove(helper, "the source refused", ash, from, had, to, there);
+        if (there > 0) {
+            LayeredAshBlock.refusesAt = to.pos;
+            helper.assertFalse(LayeredCells.addLayer(level, to.pos, ash, to.support), "a refused add counted");
+            failsToMove(helper, "the target refused", ash, from, had, to, there);
+        }
+        helper.assertTrue(LayeredCells.moveLayer(level, from.pos, to.pos, ash, to.support)
+                && level.getBlockState(from.pos) == from.with(had - 1) && level.getBlockState(to.pos) == to.with(there + 1),
+                "control: without a refusal it moves, got " + level.getBlockState(from.pos) + ", " + level.getBlockState(to.pos));
+    }
+
+    private static void rewritesOnAWall(GameTestHelper helper, LayeredAshBlock ash, Place from, int had, Place to, int there) {
+        ServerLevel level = helper.getLevel();
+        Direction side = from.support.getAxis().isHorizontal() ? from.support : to.support;
+        for (BlockState instead : new BlockState[] {Blocks.AIR.defaultBlockState(), Blocks.STONE.defaultBlockState(), layers(Anchor.FLOOR, 9),
+                layers(Anchor.CEILING, 3), new Place(to.pos, side).with(9), new Place(to.pos, side.getClockWise()).with(there + 1),
+                new Place(from.pos, side.getOpposite()).with(Math.max(had - 1, 1))}) {
+            put(helper, from, had, to, there);
+            LayeredAshBlock.placed = turns(to.pos, to.with(there + 1), instead);
+            helper.assertFalse(LayeredCells.addLayer(level, to.pos, ash, to.support), "an add that became " + instead + " counted");
+            LayeredAshBlock.placed = turns(to.pos, to.with(there + 1), instead);
+            failsToMove(helper, "the target became " + instead, ash, from, had, to, there);
+            if (had > 1) {
+                LayeredAshBlock.placed = turns(from.pos, from.with(had - 1), instead);
+                failsToMove(helper, "the source became " + instead, ash, from, had, to, there);
+            }
+            if (instead != from.with(had)) {
+                boolean[] edited = {false};
+                LayeredAshBlock.placed = (world, at, state) -> {
+                    if (at.equals(to.pos) && state == to.with(there + 1)) {
+                        edited[0] = world.setBlock(from.pos, instead, Block.UPDATE_ALL);
+                    }
+                };
+                failsToMove(helper, "the target edited the source to " + instead, ash, from, had, to, there);
+                helper.assertTrue(edited[0], "control: the target edits the source to " + instead);
+            }
+            boolean[] heard = {false};
+            LayeredAshBlock.besideChanged = (world, at, state) -> {
+                if (at.equals(to.pos) && !heard[0] && state == to.with(there + 1) && world.getBlockState(from.pos) == from.with(had - 1)) {
+                    heard[0] = true;
+                    world.setBlock(at, instead, Block.UPDATE_ALL);
+                }
+            };
+            failsToMove(helper, "the target became " + instead + " after the source changed", ash, from, had, to, there);
+            helper.assertTrue(heard[0], "control: the target hears that the source changed");
+        }
+    }
+
+    /** Ash beside a move that tries to take, add and move layers of the same two cells itself. */
+    private static void competesOnAWall(GameTestHelper helper, LayeredAshBlock ash, Place from, Place to) {
+        ServerLevel level = helper.getLevel();
+        put(helper, from, 5, to, 3);
+        int[] tried = {0};
+        int[] worked = {0};
+        LayeredAshBlock.besideChanged = (world, at, state) -> {
+            for (Place[] way : new Place[][] {{from, to}, {to, from}}) {
+                tried[0]++;
+                worked[0] += LayeredCells.takeLayer(level, way[0].pos, ash) || LayeredCells.addLayer(level, way[0].pos, ash, way[0].support)
+                        || LayeredCells.moveLayer(level, way[0].pos, way[1].pos, ash, way[1].support) ? 1 : 0;
+            }
+        };
+        boolean moved = LayeredCells.moveLayer(level, from.pos, to.pos, ash, to.support);
+        LayeredAshBlock.besideChanged = null;
+        helper.assertTrue(moved && tried[0] > 0 && worked[0] == 0 && level.getBlockState(from.pos) == from.with(4)
+                && level.getBlockState(to.pos) == to.with(4), worked[0] + " of " + tried[0] + " calls got into a move: "
+                        + level.getBlockState(from.pos) + ", " + level.getBlockState(to.pos));
     }
 }

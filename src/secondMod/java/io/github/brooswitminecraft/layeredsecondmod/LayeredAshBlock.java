@@ -10,7 +10,10 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
 
-/** Ash that can be told how to react to changes, like a block that another mod protects or rewrites. */
+/**
+ * Ash that can be told how to react to changes, like a block that another mod protects or rewrites. Ash on
+ * walls ({@link LayeredAshSideBlock}) reacts the same way.
+ */
 public final class LayeredAshBlock extends GravityLayeredBlock {
     public static final MapCodec<LayeredAshBlock> CODEC = simpleCodec(LayeredAshBlock::new);
 
@@ -41,6 +44,23 @@ public final class LayeredAshBlock extends GravityLayeredBlock {
     @Override
     protected void onPlace(BlockState state, Level level, BlockPos pos, BlockState oldState, boolean movedByPiston) {
         super.onPlace(state, level, pos, oldState, movedByPiston);
+        reactToPlacing(level, pos, state);
+    }
+
+    @Override
+    protected void neighborChanged(BlockState state, Level level, BlockPos pos, Block neighborBlock, BlockPos neighborPos,
+            boolean movedByPiston) {
+        super.neighborChanged(state, level, pos, neighborBlock, neighborPos, movedByPiston);
+        reactToNeighbor(level, pos, state);
+    }
+
+    @Override
+    protected void onRemove(BlockState state, Level level, BlockPos pos, BlockState newState, boolean movedByPiston) {
+        super.onRemove(state, level, pos, newState, movedByPiston);
+        refuse(level, pos, state);
+    }
+
+    static void reactToPlacing(Level level, BlockPos pos, BlockState state) {
         Reaction reaction = placed;
         if (reaction != null) {
             placed = null;
@@ -49,18 +69,13 @@ public final class LayeredAshBlock extends GravityLayeredBlock {
         }
     }
 
-    @Override
-    protected void neighborChanged(BlockState state, Level level, BlockPos pos, Block neighborBlock, BlockPos neighborPos,
-            boolean movedByPiston) {
-        super.neighborChanged(state, level, pos, neighborBlock, neighborPos, movedByPiston);
+    static void reactToNeighbor(Level level, BlockPos pos, BlockState state) {
         if (besideChanged != null) {
             besideChanged.run(level, pos, state);
         }
     }
 
-    @Override
-    protected void onRemove(BlockState state, Level level, BlockPos pos, BlockState newState, boolean movedByPiston) {
-        super.onRemove(state, level, pos, newState, movedByPiston);
+    static void refuse(Level level, BlockPos pos, BlockState state) {
         if (pos.equals(refusesAt)) {
             refusesAt = null;
             level.setBlock(pos, state, Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE);

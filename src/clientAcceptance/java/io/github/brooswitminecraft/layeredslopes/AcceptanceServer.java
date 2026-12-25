@@ -1,6 +1,7 @@
 package io.github.brooswitminecraft.layeredslopes;
 
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
@@ -54,6 +55,7 @@ public final class AcceptanceServer {
                 }
             }
             prepareSlopeSides(level);
+            prepareWalls(level);
             player.getAbilities().flying = true;
             player.onUpdateAbilities();
             player.connection.teleport(4.9, 101.2, 0.5, -90f, 24f);
@@ -139,6 +141,37 @@ public final class AcceptanceServer {
         level.setBlock(anchor == Anchor.FLOOR ? pos.below() : pos.above(), Blocks.STONE.defaultBlockState(), 3);
         level.setBlock(pos.west(), Blocks.STONE.defaultBlockState(), 3);
         level.setBlock(pos, layers(layered, layers, anchor), 3);
+    }
+
+    /**
+     * Layers on all four walls, west of the camera: a room open to the east with layers on its back and
+     * side walls, and a post whose far side carries them too, seen from the side.
+     */
+    private static void prepareWalls(ServerLevel level) {
+        for (int y = 101; y <= 104; y++) {
+            for (int z = -2; z <= 2; z++) {
+                level.setBlock(new BlockPos(-3, y, z), Blocks.STONE.defaultBlockState(), 3);
+            }
+            for (int x = -2; x <= -1; x++) {
+                level.setBlock(new BlockPos(x, y, -2), Blocks.STONE.defaultBlockState(), 3);
+                level.setBlock(new BlockPos(x, y, 2), Blocks.STONE.defaultBlockState(), 3);
+            }
+            level.setBlock(new BlockPos(1, y, 2), Blocks.STONE.defaultBlockState(), 3);
+        }
+        onWall(level, new BlockPos(-2, 101, 0), Direction.WEST);
+        onWall(level, new BlockPos(-1, 101, -1), Direction.NORTH);
+        onWall(level, new BlockPos(-1, 101, 1), Direction.SOUTH);
+        onWall(level, new BlockPos(0, 101, 2), Direction.EAST);
+    }
+
+    /** Dirt, slime and glowstone above each other. */
+    private static void onWall(ServerLevel level, BlockPos lowest, Direction support) {
+        LayeredSideBlock[] sides = {LayeredSlopesMod.LAYERED_DIRT_SIDE.get(), LayeredSlopesMod.LAYERED_SLIME_BLOCK_SIDE.get(),
+                LayeredSlopesMod.LAYERED_GLOWSTONE_SIDE.get()};
+        for (int i = 0; i < sides.length; i++) {
+            level.setBlock(lowest.above(i), sides[i].defaultBlockState().setValue(LayeredSideBlock.SUPPORT, support)
+                    .setValue(LayeredSideBlock.LAYERS, 3 + 2 * i), 3);
+        }
     }
 
     private static BlockState layers(Block layered, int layers, Anchor anchor) {

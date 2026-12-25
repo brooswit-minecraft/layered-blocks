@@ -2,6 +2,8 @@ package io.github.brooswitminecraft.layeredslopes;
 
 import java.util.List;
 
+import javax.annotation.Nullable;
+
 import com.mojang.serialization.MapCodec;
 
 import net.minecraft.core.BlockPos;
@@ -10,6 +12,7 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.context.BlockPlaceContext;
 import net.minecraft.world.level.BlockGetter;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.LevelAccessor;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
@@ -220,8 +223,38 @@ public class LayeredBlock extends Block implements LiquidBlockContainer {
         if (existing.is(this)) {
             return existing.setValue(LAYERS, LayerMath.addLayer(existing.getValue(LAYERS)));
         }
+        BlockState onWall = stateOnWall(context, existing);
+        if (onWall != null) {
+            return onWall;
+        }
         Anchor anchor = context.getClickedFace() == Direction.DOWN ? Anchor.CEILING : Anchor.FLOOR;
         return defaultBlockState().setValue(ANCHOR, anchor);
+    }
+
+    /**
+     * This material on the wall that was clicked, if it has a wall form and that is what the player means:
+     * one more layer on a wall that has some, or a first one on a solid wall in air. With ground right
+     * below, the layer lies on the ground as it always did, unless the player sneaks.
+     */
+    @Nullable
+    private BlockState stateOnWall(BlockPlaceContext context, BlockState existing) {
+        if (existing.getBlock() instanceof LayeredSideBlock side && side.material() == this) {
+            return existing.setValue(LAYERS, LayerMath.addLayer(existing.getValue(LAYERS)));
+        }
+        Direction support = context.getClickedFace().getOpposite();
+        if (!support.getAxis().isHorizontal() || !existing.isAir()) {
+            return null;
+        }
+        Level level = context.getLevel();
+        BlockPos pos = context.getClickedPos();
+        if (!level.getBlockState(pos.below()).isAir() && !context.isSecondaryUseActive()) {
+            return null;
+        }
+        BlockPos wall = pos.relative(support);
+        return LayeredMaterials.sideOf(this)
+                .filter(side -> LayeredSideBlock.canStartOn(level, wall, level.getBlockState(wall), support))
+                .map(side -> side.defaultBlockState().setValue(LayeredSideBlock.SUPPORT, support))
+                .orElse(null);
     }
 
     @Override
