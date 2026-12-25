@@ -46,6 +46,21 @@ class CapLightingTest {
         CapLighting b = CapLighting.fromCorners(n,n,n,n,true,CapLightingTest::tone);
         for (int i=0;i<8;i++) assertEquals(a.perimeter()[i],b.perimeter()[7-i]);
     }
+    @Test void distantVerticalCellsCannotAffectCornerLighting() {
+        // A zero-height floor at Y=16 can read Y=14, whose highest full-block surface
+        // is Y=15. A full-height ceiling at Y=15 has the mirrored dependency on Y=17.
+        // Vanilla only invalidates meshes one cell from a block edit.
+        for (int origin : new int[] {-16, 0, 16}) {
+            for (int layers = 1; layers <= 16; layers++) {
+                double fraction = layers/16.0;
+                assertFalse(CapLighting.withinCornerRange(Math.abs(origin - (origin-2+fraction))));
+                assertFalse(CapLighting.withinCornerRange(Math.abs(origin+1 - (origin+2+1-fraction))));
+            }
+        }
+        assertTrue(CapLighting.withinCornerRange(15.0/16));
+        assertTrue(CapLighting.withinCornerRange(0.0));
+        assertFalse(CapLighting.withinCornerRange(1.0));
+    }
     @Test void slopeDarkeningIsSubtleAndContinuous() {
         assertTrue(CapLighting.color(1,.6f,1) > 180);
         assertTrue(CapLighting.color(1,.9f,1) > CapLighting.color(1,.6f,1));

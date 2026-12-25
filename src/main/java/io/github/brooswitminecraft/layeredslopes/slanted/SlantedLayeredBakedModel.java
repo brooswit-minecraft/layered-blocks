@@ -239,7 +239,9 @@ public final class SlantedLayeredBakedModel extends BakedModelWrapper<BakedModel
                 boolean layered = kinds[index] == 3;
                 double surface = values[index];
                 double distance = Math.abs(surface-y);
-                if (distance > 1.0) continue;
+                // Strictly less than one block keeps the sampled slope within the
+                // vanilla mesh-dirty radius even at an exact vertical section boundary.
+                if (!CapLighting.withinCornerRange(distance)) continue;
                 if (distance < bestDistance || (distance == bestDistance && layered && !bestLayered)) {
                     best = surface;
                     bestDistance = distance;

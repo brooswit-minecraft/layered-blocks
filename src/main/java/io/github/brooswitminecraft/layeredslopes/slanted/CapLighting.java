@@ -38,6 +38,9 @@ record CapLighting(Vertex[] perimeter, Vertex center) {
         return new CapLighting(perimeter, new Vertex(center,shade.of(center)));
     }
 
+    /** A surface exactly one block away may live two cells away from a zero/full-height corner. */
+    static boolean withinCornerRange(double distance) { return distance < 1.0; }
+
     /** Subtle Minecraft-style diffuse shading, with no triangle-local AO. */
     static int color(float flat, float directional, float unshaded) {
         float softened = flat + 0.65f * (directional - flat);
