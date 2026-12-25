@@ -107,6 +107,16 @@ public class LayeredSlopesMod {
      * entity-inside behavior -- deliberately left out (a layered terrain/decoration block
      * silently hurting anyone who steps on a partial stack is not a feature), not an oversight.
      */
+    public static final DeferredBlock<LayeredBlock> LAYERED_SCULK = BLOCKS.registerBlock("layered_sculk",
+            LayeredSculkBlock::new, BlockBehaviour.Properties.ofFullCopy(Blocks.SCULK).noOcclusion());
+    public static final DeferredBlock<LayeredBlock> LAYERED_WARPED_NYLIUM = BLOCKS.registerBlock("layered_warped_nylium",
+            LayeredNyliumBlock::new, BlockBehaviour.Properties.ofFullCopy(Blocks.WARPED_NYLIUM).noOcclusion().randomTicks());
+    public static final DeferredBlock<LayeredBlock> LAYERED_CRIMSON_NYLIUM = BLOCKS.registerBlock("layered_crimson_nylium",
+            LayeredNyliumBlock::new, BlockBehaviour.Properties.ofFullCopy(Blocks.CRIMSON_NYLIUM).noOcclusion().randomTicks());
+    public static final DeferredBlock<LayeredBlock> LAYERED_GLOWSTONE = BLOCKS.registerBlock("layered_glowstone",
+            LayeredGlowstoneBlock::new, BlockBehaviour.Properties.ofFullCopy(Blocks.GLOWSTONE).noOcclusion().lightLevel(LayeredGlowstoneBlock::emission));
+    public static final DeferredBlock<LayeredBlock> LAYERED_BEDROCK = BLOCKS.registerBlock("layered_bedrock",
+            LayeredBedrockBlock::new, BlockBehaviour.Properties.ofFullCopy(Blocks.BEDROCK).noOcclusion());
     public static final DeferredBlock<LayeredBlock> LAYERED_MOSS_BLOCK = registerLayered("layered_moss_block", Blocks.MOSS_BLOCK);
     public static final DeferredBlock<LayeredBlock> LAYERED_CALCITE = registerLayered("layered_calcite", Blocks.CALCITE);
     public static final DeferredBlock<LayeredBlock> LAYERED_DRIPSTONE_BLOCK = registerLayered("layered_dripstone_block", Blocks.DRIPSTONE_BLOCK);
@@ -178,6 +188,11 @@ public class LayeredSlopesMod {
             ITEMS.registerSimpleBlockItem(LAYERED_NETHERRACK),
             ITEMS.registerSimpleBlockItem(LAYERED_BLACKSTONE),
             ITEMS.registerSimpleBlockItem(LAYERED_END_STONE),
+            ITEMS.registerSimpleBlockItem(LAYERED_SCULK),
+            ITEMS.registerSimpleBlockItem(LAYERED_WARPED_NYLIUM),
+            ITEMS.registerSimpleBlockItem(LAYERED_CRIMSON_NYLIUM),
+            ITEMS.registerSimpleBlockItem(LAYERED_GLOWSTONE),
+            ITEMS.registerSimpleBlockItem(LAYERED_BEDROCK),
             ITEMS.registerSimpleBlockItem(LAYERED_MOSS_BLOCK),
             ITEMS.registerSimpleBlockItem(LAYERED_CALCITE),
             ITEMS.registerSimpleBlockItem(LAYERED_DRIPSTONE_BLOCK),

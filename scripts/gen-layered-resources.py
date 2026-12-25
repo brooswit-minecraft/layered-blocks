@@ -60,6 +60,11 @@ MATERIALS = {
     # MINECRAFT-633: natural and weathered full-block materials, including blocks that show
     # up on generated structures. See the ticket's audit note (changelog.d/MINECRAFT-633.md)
     # for what else was considered and deliberately left out.
+    "layered_glowstone": ("Layered Glowstone", "minecraft:block/glowstone", "pickaxe"),
+    "layered_bedrock": ("Layered Bedrock", "minecraft:block/bedrock", "pickaxe"),
+    "layered_sculk": ("Layered Sculk", "minecraft:block/sculk", "hoe"),
+    "layered_crimson_nylium": ("Layered Crimson Nylium", "minecraft:block/crimson_nylium", "pickaxe"),
+    "layered_warped_nylium": ("Layered Warped Nylium", "minecraft:block/warped_nylium", "pickaxe"),
     "layered_moss_block": ("Layered Moss Block", "minecraft:block/moss_block", "hoe"),
     "layered_calcite": ("Layered Calcite", "minecraft:block/calcite", "pickaxe"),
     "layered_dripstone_block": ("Layered Dripstone Block", "minecraft:block/dripstone_block", "pickaxe"),
@@ -147,6 +152,19 @@ def axis_model(top_texture, side_texture, ceiling, n):
     return model
 
 
+def nylium_model(texture, ceiling, n):
+    model = block_model(texture, ceiling, n)
+    model["textures"] = {"top": texture, "base": "minecraft:block/netherrack", "side": texture + "_side", "particle": texture}
+    for direction, face in model["elements"][0]["faces"].items():
+        if direction in ("up", "down"):
+            face["texture"] = "#top" if (direction == "down") == ceiling else "#base"
+        else:
+            face["texture"] = "#side"
+            face["uv"] = [0, 0, 16, n]
+            if ceiling: face["rotation"] = 180
+    return model
+
+
 def grass_model(ceiling, n, snowy=False):
     if ceiling:
         # Grass does not grow downward, and nothing meaningfully sits "above" a ceiling
@@ -218,6 +236,7 @@ for name, (display, texture, tool) in MATERIALS.items():
         for n in range(1, MAX_LAYERS + 1):
             model = f"{name}_{anchor}_{n}"
             write(root / "models/block" / f"{model}.json", dirt_path_model(ceiling, n) if name == "layered_dirt_path"
+                  else nylium_model(texture, ceiling, n) if name in ("layered_warped_nylium", "layered_crimson_nylium")
                   else block_model(texture, ceiling, n, name in TRANSLUCENT))
             variants[f"anchor={anchor},layers={n}"] = {"model": f"{MOD}:block/{model}"}
     write(root / "blockstates" / f"{name}.json", {"variants": variants})

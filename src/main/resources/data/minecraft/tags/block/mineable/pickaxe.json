@@ -2,6 +2,7 @@
   "values": [
     "dynamicterrain:layered_andesite",
     "dynamicterrain:layered_basalt",
+    "dynamicterrain:layered_bedrock",
     "dynamicterrain:layered_black_terracotta",
     "dynamicterrain:layered_blackstone",
     "dynamicterrain:layered_blue_terracotta",
@@ -13,6 +14,7 @@
     "dynamicterrain:layered_cracked_deepslate_tiles",
     "dynamicterrain:layered_cracked_nether_bricks",
     "dynamicterrain:layered_cracked_stone_bricks",
+    "dynamicterrain:layered_crimson_nylium",
     "dynamicterrain:layered_crying_obsidian",
     "dynamicterrain:layered_cyan_terracotta",
     "dynamicterrain:layered_deepslate",
@@ -21,6 +23,7 @@
     "dynamicterrain:layered_diorite",
     "dynamicterrain:layered_dripstone_block",
     "dynamicterrain:layered_end_stone",
+    "dynamicterrain:layered_glowstone",
     "dynamicterrain:layered_granite",
     "dynamicterrain:layered_gray_terracotta",
     "dynamicterrain:layered_green_terracotta",
@@ -49,6 +52,7 @@
     "dynamicterrain:layered_stone_bricks",
     "dynamicterrain:layered_terracotta",
     "dynamicterrain:layered_tuff",
+    "dynamicterrain:layered_warped_nylium",
     "dynamicterrain:layered_white_terracotta",
     "dynamicterrain:layered_yellow_terracotta"
   ]

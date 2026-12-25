@@ -29,6 +29,9 @@ def registered_material_names(java_text):
     # own block class; still a real material with the same resource-generation contract.
     if re.search(r'BLOCKS\.registerBlock\("layered_grass"', java_text):
         names.add("layered_grass")
+    for name in ("layered_sculk", "layered_warped_nylium", "layered_crimson_nylium", "layered_glowstone", "layered_bedrock"):
+        if re.search(r'BLOCKS\.registerBlock\("' + name + r'"', java_text):
+            names.add(name)
     if not names:
         raise SystemExit("found no registerLayered(...) calls -- regex is stale, or the file moved")
     return names
