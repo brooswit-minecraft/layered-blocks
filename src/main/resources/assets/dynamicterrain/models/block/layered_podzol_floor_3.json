@@ -1,8 +1,10 @@
 {
   "parent": "minecraft:block/block",
   "textures": {
-    "all": "minecraft:block/podzol_top",
-    "particle": "minecraft:block/podzol_top"
+    "top": "minecraft:block/podzol_top",
+    "side": "minecraft:block/podzol_side",
+    "bottom": "minecraft:block/dirt",
+    "particle": "minecraft:block/podzol_side"
   },
   "elements": [
     {
@@ -24,7 +26,7 @@
             16,
             16
           ],
-          "texture": "#all",
+          "texture": "#bottom",
           "cullface": "down"
         },
         "up": {
@@ -34,43 +36,43 @@
             16,
             16
           ],
-          "texture": "#all"
+          "texture": "#top"
         },
         "north": {
           "uv": [
             0,
-            13,
+            0,
             16,
-            16
+            3
           ],
-          "texture": "#all"
+          "texture": "#side"
         },
         "south": {
           "uv": [
             0,
-            13,
+            0,
             16,
-            16
+            3
           ],
-          "texture": "#all"
+          "texture": "#side"
         },
         "west": {
           "uv": [
             0,
-            13,
+            0,
             16,
-            16
+            3
           ],
-          "texture": "#all"
+          "texture": "#side"
         },
         "east": {
           "uv": [
             0,
-            13,
+            0,
             16,
-            16
+            3
           ],
-          "texture": "#all"
+          "texture": "#side"
         }
       }
     }

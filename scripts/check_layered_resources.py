@@ -21,6 +21,11 @@ MOD_JAVA = ROOT / "src/main/java/io/github/brooswitminecraft/layeredslopes/Layer
 ASSETS = ROOT / "src/main/resources/assets/dynamicterrain"
 DATA = ROOT / "src/main/resources/data/minecraft/tags/block/mineable"
 MAX_LAYERS = 16
+# Soil whose vanilla block looks different on top, at the sides and below. Painting its top texture on
+# every face still loads fine, so only this check notices it. {material: (up, sides, down)}
+FACE_TEXTURES = {
+    "layered_podzol": ("minecraft:block/podzol_top", "minecraft:block/podzol_side", "minecraft:block/dirt"),
+}
 
 
 def registered_material_names(java_text):
@@ -51,6 +56,33 @@ def check_resources(name, errors):
         errors.append(f"{name}: missing item model {item_model.relative_to(ROOT)}")
 
 
+def face_texture_errors(name, model, layers, expected):
+    """Mismatches between one generated layer model and the vanilla block's own faces."""
+    up, side, down = expected
+    errors = []
+    faces = model["elements"][0]["faces"]
+    for direction in ("up", "down", "north", "south", "west", "east"):
+        want = up if direction == "up" else down if direction == "down" else side
+        face = faces[direction]
+        texture = face["texture"]
+        while texture.startswith("#"):
+            texture = model["textures"][texture[1:]]
+        if texture != want:
+            errors.append(f"{name}: {direction} face shows {texture}, expected {want}")
+        elif want == side and face["uv"] != [0, 0, 16, layers]:
+            errors.append(f"{name}: {direction} face shows rows {face['uv']}, expected the top {layers} rows")
+    return errors
+
+
+def check_face_textures(errors):
+    for name, expected in FACE_TEXTURES.items():
+        for anchor in ("floor", "ceiling"):
+            for n in range(1, MAX_LAYERS + 1):
+                path = ASSETS / "models/block" / f"{name}_{anchor}_{n}.json"
+                if path.is_file():
+                    errors += face_texture_errors(path.stem, json.loads(path.read_text()), n, expected)
+
+
 def check_lang(names, errors):
     lang = json.loads((ASSETS / "lang/en_us.json").read_text())
     for name in sorted(names):
@@ -76,6 +108,7 @@ def main():
     errors = []
     for name in sorted(names):
         check_resources(name, errors)
+    check_face_textures(errors)
     check_lang(names, errors)
     check_mineable_tags(names, errors)
     if errors:
