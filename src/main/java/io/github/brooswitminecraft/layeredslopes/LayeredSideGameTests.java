@@ -430,7 +430,7 @@ public final class LayeredSideGameTests {
         }
 
         BlockState onWall() {
-            return wall(LayeredSlopesMod.LAYERED_DIRT.get(), Direction.EAST, LAYERS);
+            return LayeredSideGameTests.wall(LayeredSlopesMod.LAYERED_DIRT.get(), Direction.EAST, LAYERS);
         }
 
         void build() {
