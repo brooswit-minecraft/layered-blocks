@@ -24,6 +24,7 @@ import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.LadderBlock;
 import net.minecraft.world.level.block.Mirror;
 import net.minecraft.world.level.block.Rotation;
 import net.minecraft.world.level.block.state.BlockState;
@@ -373,7 +374,9 @@ public final class LayeredSideGameTests {
             for (LayeredBlock material : materials()) {
                 for (int layers : THICKNESSES) {
                     BlockState onWall = wall(material, support, layers);
-                    for (BlockState noWall : new BlockState[] {Blocks.OAK_FENCE.defaultBlockState(), Blocks.LADDER.defaultBlockState(),
+                    // The ladder as one climbs it: on the next block along, open towards the layers.
+                    for (BlockState noWall : new BlockState[] {Blocks.OAK_FENCE.defaultBlockState(),
+                            Blocks.LADDER.defaultBlockState().setValue(LadderBlock.FACING, support.getOpposite()),
                             Blocks.TORCH.defaultBlockState(), Blocks.GLASS_PANE.defaultBlockState(), Blocks.STONE_SLAB.defaultBlockState()}) {
                         replaceWall(level, pos, onWall, wallPos, noWall);
                         helper.assertTrue(level.getBlockTicks().hasScheduledTick(pos, onWall.getBlock()),
