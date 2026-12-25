@@ -13,6 +13,7 @@ import net.neoforged.neoforge.client.model.data.ModelProperty;
  */
 public final class SlantedCornersProperty {
     public static final ModelProperty<CornerHeights.ResolvedCorners> CORNERS = new ModelProperty<>();
+    static final ModelProperty<CapLighting> LIGHTING = new ModelProperty<>();
 
     private SlantedCornersProperty() {}
 }

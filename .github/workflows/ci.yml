@@ -122,6 +122,7 @@ jobs:
           path: |
             client-acceptance-*.log
             run-acceptance-client/client-acceptance-*.json
+            run-acceptance-client/client-acceptance-slopes.png
             run-acceptance-client/client-acceptance-failure.txt
             run-acceptance-client/logs/latest.log
             run-acceptance-client/crash-reports/

@@ -190,7 +190,7 @@ public final class CornerHeights {
      * LevelReader#hasChunkAt} check is not sufficient on its own.
      */
     @Nullable
-    private static BlockState resolveLoadedState(BlockGetter level, BlockPos pos) {
+    static BlockState resolveLoadedState(BlockGetter level, BlockPos pos) {
         if (level instanceof Level realLevel) {
             LevelChunk chunk = realLevel.getChunkSource().getChunkNow(
                     SectionPos.blockToSectionCoord(pos.getX()), SectionPos.blockToSectionCoord(pos.getZ()));
