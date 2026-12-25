@@ -1,5 +1,6 @@
 package io.github.brooswitminecraft.layeredslopes;
 
+import java.util.List;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -299,6 +300,7 @@ public final class LayeredBlockGameTests {
      */
     @GameTest(template = "flat_platform")
     public static void sampleOfNewMaterialsResolvesPlacesAndDrops(GameTestHelper helper) {
+        requestedNaturalMaterialsKeepTheirBehavior(helper);
         LayeredBlock[] sample = {
             LayeredSlopesMod.LAYERED_OBSIDIAN.get(),
             LayeredSlopesMod.LAYERED_MAGMA_BLOCK.get(),
@@ -338,4 +340,56 @@ public final class LayeredBlockGameTests {
                     "expected " + sample.length + " distinct dropped item kinds from the sample, got " + droppedKinds);
         });
     }
+    /** Added to the existing real runtime material test, without another boot/test-count slot. */
+    private static void requestedNaturalMaterialsKeepTheirBehavior(GameTestHelper helper) {
+        var level=helper.getLevel();
+        var sculk=LayeredSlopesMod.LAYERED_SCULK.get();var nylium=LayeredSlopesMod.LAYERED_WARPED_NYLIUM.get();
+        var soulSand=LayeredSlopesMod.LAYERED_SOUL_SAND.get();var soulSoil=LayeredSlopesMod.LAYERED_SOUL_SOIL.get();
+        var basalt=LayeredSlopesMod.LAYERED_BASALT.get();var crimson=LayeredSlopesMod.LAYERED_CRIMSON_NYLIUM.get();var glow=LayeredSlopesMod.LAYERED_GLOWSTONE.get();var bedrock=LayeredSlopesMod.LAYERED_BEDROCK.get();
+        var silk=new ItemStack(Items.DIAMOND_HOE);silk.enchant(level.registryAccess().lookupOrThrow(net.minecraft.core.registries.Registries.ENCHANTMENT).getOrThrow(net.minecraft.world.item.enchantment.Enchantments.SILK_TOUCH),1);
+        var plain=new ItemStack(Items.DIAMOND_HOE);
+        BlockPos p=helper.absolutePos(new BlockPos(0,2,0));
+        for(var material:List.of(sculk,nylium,crimson,soulSand,soulSoil,basalt,glow,bedrock))for(Anchor anchor:Anchor.values()) {
+            BlockState state=material.defaultBlockState().setValue(LayeredBlock.ANCHOR,anchor).setValue(LayeredBlock.LAYERS,8);
+            level.setBlock(p,state,2);var shape=state.getCollisionShape(level,p);
+            helper.assertTrue(!shape.isEmpty()&&(anchor==Anchor.FLOOR?shape.bounds().minY==0:shape.bounds().maxY==1),"requested material loses anchored shape: "+state);
+        }
+        BlockState full=sculk.defaultBlockState().setValue(LayeredBlock.LAYERS,16);level.setBlock(p,full,2);
+        var noSilk=new net.minecraft.world.level.storage.loot.LootParams.Builder(level).withParameter(net.minecraft.world.level.storage.loot.parameters.LootContextParams.TOOL,plain);
+        var silkLoot=new net.minecraft.world.level.storage.loot.LootParams.Builder(level).withParameter(net.minecraft.world.level.storage.loot.parameters.LootContextParams.TOOL,silk);
+        helper.assertTrue(full.getDrops(noSilk).isEmpty(),"normal sculk does not drop sculk blocks");
+        helper.assertTrue(full.getDrops(silkLoot).size()==1&&full.getDrops(silkLoot).getFirst().getCount()==16,"silk retains exact sculk mass");
+        helper.assertTrue(sculk.getExpDrop(full,level,p,null,null,plain)==1&&sculk.getExpDrop(full,level,p,null,null,silk)==0,"full sculk XP parity");
+        var behavior=(net.minecraft.world.level.block.SculkBehaviour)sculk;
+        var vanilla=(net.minecraft.world.level.block.SculkBehaviour)Blocks.SCULK;
+        var spread=net.minecraft.world.level.block.SculkSpreader.createLevelSpreader();
+        var cursor=new net.minecraft.world.level.block.SculkSpreader.ChargeCursor(p,50);
+        for(int seed=0;seed<40;seed++)helper.assertTrue(behavior.attemptUseCharge(cursor,level,p,net.minecraft.util.RandomSource.create(seed),spread,true)==vanilla.attemptUseCharge(cursor,level,p,net.minecraft.util.RandomSource.create(seed),spread,true),"full sculk charge must match vanilla");
+        helper.assertFalse(behavior.canChangeBlockStateOnSpread(),"sculk charge does not overwrite its own material");
+        for(var fungus:List.of(nylium,crimson)) {
+            var n=fungus.defaultBlockState().setValue(LayeredBlock.LAYERS,8);level.setBlock(p,n,2);level.setBlock(p.above(),Blocks.STONE.defaultBlockState(),2);
+            ((LayeredNyliumBlock)fungus).randomTick(n,level,p,level.random);
+            helper.assertTrue(level.getBlockState(p).is(LayeredSlopesMod.LAYERED_NETHERRACK.get())&&level.getBlockState(p).getValue(LayeredBlock.LAYERS)==8,"covered nylium decays without changing thickness");
+            helper.assertTrue(n.getDrops(noSilk).getFirst().is(LayeredSlopesMod.LAYERED_NETHERRACK.get().asItem())&&n.getDrops(silkLoot).getFirst().is(fungus.asItem()),"nylium loot distinguishes silk touch");
+        }
+        for(Anchor anchor:Anchor.values()) {
+            BlockState tiny=glow.defaultBlockState().setValue(LayeredBlock.ANCHOR,anchor),fullGlow=tiny.setValue(LayeredBlock.LAYERS,16);
+            helper.assertTrue(tiny.getLightEmission(level,p)==1&&fullGlow.getLightEmission(level,p)==15,"glowstone brightness respects amount and anchor");
+            var glowLoot=new net.minecraft.world.level.storage.loot.LootParams.Builder(level).withParameter(net.minecraft.world.level.storage.loot.parameters.LootContextParams.TOOL,plain).withParameter(net.minecraft.world.level.storage.loot.parameters.LootContextParams.BLOCK_STATE,fullGlow).withParameter(net.minecraft.world.level.storage.loot.parameters.LootContextParams.ORIGIN,Vec3.atCenterOf(p));
+            var dust=fullGlow.getDrops(glowLoot);helper.assertTrue(dust.size()==1&&dust.getFirst().is(Items.GLOWSTONE_DUST)&&dust.getFirst().getCount()>=2&&dust.getFirst().getCount()<=4,"full glowstone vanilla dust loot");
+            var fortune=new ItemStack(Items.DIAMOND_PICKAXE);fortune.enchant(level.registryAccess().lookupOrThrow(net.minecraft.core.registries.Registries.ENCHANTMENT).getOrThrow(net.minecraft.world.item.enchantment.Enchantments.FORTUNE),3);
+            var fortuneLoot=new net.minecraft.world.level.storage.loot.LootParams.Builder(level).withParameter(net.minecraft.world.level.storage.loot.parameters.LootContextParams.TOOL,fortune).withParameter(net.minecraft.world.level.storage.loot.parameters.LootContextParams.BLOCK_STATE,fullGlow).withParameter(net.minecraft.world.level.storage.loot.parameters.LootContextParams.ORIGIN,Vec3.atCenterOf(p));
+            for(int i=0;i<16;i++)helper.assertTrue(fullGlow.getDrops(fortuneLoot).getFirst().getCount()<=4,"vanilla Fortune cap");
+            helper.assertTrue(fullGlow.getDrops(silkLoot).getFirst().is(glow.asItem())&&fullGlow.getDrops(silkLoot).getFirst().getCount()==16,"silk retains full glowstone mass");
+            BlockState barrier=bedrock.defaultBlockState().setValue(LayeredBlock.ANCHOR,anchor);
+            helper.assertTrue(barrier.getDestroySpeed(level,p)==-1&&bedrock.getExplosionResistance()==Blocks.BEDROCK.getExplosionResistance()&&barrier.getDrops(silkLoot).isEmpty(),"bedrock layers unbreakable/no drops");
+        }
+        helper.assertTrue(!(bedrock instanceof GravityLayeredBlock),"bedrock layers must not fall or reanchor and open barriers");
+        helper.assertTrue(Blocks.BEDROCK.defaultBlockState().getDestroySpeed(level,p)==-1&&Blocks.GLOWSTONE.defaultBlockState().getLightEmission(level,p)==15,"vanilla materials unchanged");
+        helper.assertTrue(soulSand.getSpeedFactor()==Blocks.SOUL_SAND.getSpeedFactor()&&soulSand.getSpeedFactor()<soulSoil.getSpeedFactor(),"soul sand slows, soul soil does not");
+        var soulSpeed=net.minecraft.tags.BlockTags.SOUL_SPEED_BLOCKS;
+        helper.assertTrue(soulSand.defaultBlockState().is(soulSpeed)&&soulSoil.defaultBlockState().is(soulSpeed),"Soul Speed recognizes both distinct layered materials");
+        level.setBlock(p,Blocks.AIR.defaultBlockState(),2);level.setBlock(p.above(),Blocks.AIR.defaultBlockState(),2);
+    }
+
 }
