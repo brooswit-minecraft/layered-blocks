@@ -8,7 +8,9 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.MoverType;
 import net.minecraft.world.entity.animal.Pig;
+import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
@@ -105,6 +107,48 @@ public final class LayeredSlimeGameTests {
         pig.setDeltaMovement(0.1, vertical, 0);
         pig.travel(Vec3.ZERO);
         return pig.getDeltaMovement().x;
+    }
+
+    /** An item is small enough to stay inside the cell of the ceiling layer that it hits from below. */
+    @GameTest(template = "flat_platform")
+    public static void slimeCeilingsStopWhatHitsThemFromBelow(GameTestHelper helper) {
+        BlockState dirt = LayeredSlopesMod.LAYERED_DIRT.get().defaultBlockState();
+        for (int layers : new int[] {1, 4, 8}) {
+            BlockState ceiling = slime(Anchor.CEILING, layers);
+            Vec3 stopped = hit(helper, dirt.setValue(LayeredBlock.ANCHOR, Anchor.CEILING).setValue(LayeredBlock.LAYERS, layers), true);
+            helper.assertTrue(stopped.y == 0 && stopped.x > 0, "control: a dirt ceiling stops the item, got " + stopped);
+            Vec3 bumped = hit(helper, ceiling, true);
+            helper.assertTrue(bumped.equals(stopped), ceiling + " should stop the item like dirt (" + stopped + "), got " + bumped);
+
+            for (Anchor anchor : Anchor.values()) {
+                double bounce = hit(helper, slime(anchor, layers), false).y;
+                double expected = 0.2 * 0.8 * LayerMath.slimeBounce(layers);
+                helper.assertTrue(near(bounce, expected), "control: an item landing on " + slime(anchor, layers)
+                        + " should bounce at " + expected + ", got " + bounce);
+            }
+        }
+        clear(helper);
+        helper.succeed();
+    }
+
+    /** Moves an item at a fifth of a block a tick against the bottom or the top of {@code surface}. */
+    private static Vec3 hit(GameTestHelper helper, BlockState surface, boolean fromBelow) {
+        ServerLevel level = helper.getLevel();
+        BlockPos pos = helper.absolutePos(new BlockPos(1, 2, 1));
+        level.setBlock(pos, surface, QUIET);
+        var shape = surface.getCollisionShape(level, pos).bounds();
+        ItemEntity item = new ItemEntity(level, pos.getX() + 0.5, pos.getY(), pos.getZ() + 0.5, new ItemStack(Items.STICK));
+        double stop = pos.getY() + (fromBelow ? shape.minY - item.getBbHeight() : shape.maxY);
+        double away = fromBelow ? -0.1 : 0.1;
+        item.setPos(item.getX(), stop + away, item.getZ());
+        Vec3 movement = new Vec3(0.01, fromBelow ? 0.2 : -0.2, 0);
+        item.setDeltaMovement(movement);
+        item.move(MoverType.SELF, movement);
+        helper.assertTrue(near(item.getY(), stop) && item.onGround() != fromBelow, "the item should stop at " + surface + ", is at " + item.position());
+        if (fromBelow) {
+            helper.assertTrue(BlockPos.containing(item.position().subtract(0, 0.2, 0)).equals(pos), "the item should still be in the ceiling layer's cell");
+        }
+        return item.getDeltaMovement();
     }
 
     @GameTest(template = "flat_platform")

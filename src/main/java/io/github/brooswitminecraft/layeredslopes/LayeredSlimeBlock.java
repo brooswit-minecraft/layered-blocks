@@ -52,15 +52,16 @@ public final class LayeredSlimeBlock extends GravityLayeredBlock {
     @Override
     public void updateEntityAfterFallOn(BlockGetter level, Entity entity) {
         BlockState landedOn = level.getBlockState(entity.getOnPos());
-        if (entity.isSuppressingBounce() || !landedOn.is(this)) {
+        Vec3 movement = entity.getDeltaMovement();
+        // The game also calls this when an entity bumps its head: a small one still has its feet in the
+        // open part of the cell that a ceiling layer hangs in. Only a landing on top bounces.
+        boolean landed = entity.onGround() && movement.y < 0 && landedOn.is(this);
+        if (!landed || entity.isSuppressingBounce()) {
             super.updateEntityAfterFallOn(level, entity);
             return;
         }
-        Vec3 movement = entity.getDeltaMovement();
-        if (movement.y < 0) {
-            double share = LayerMath.slimeBounce(landedOn.getValue(LAYERS)) * (entity instanceof LivingEntity ? 1.0 : 0.8);
-            entity.setDeltaMovement(movement.x, -movement.y * share, movement.z);
-        }
+        double share = LayerMath.slimeBounce(landedOn.getValue(LAYERS)) * (entity instanceof LivingEntity ? 1.0 : 0.8);
+        entity.setDeltaMovement(movement.x, -movement.y * share, movement.z);
     }
 
     /** Same as vanilla slime. */
