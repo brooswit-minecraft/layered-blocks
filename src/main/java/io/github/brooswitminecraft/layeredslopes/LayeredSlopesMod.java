@@ -1,6 +1,8 @@
 package io.github.brooswitminecraft.layeredslopes;
 
 import java.util.List;
+import java.util.function.BiFunction;
+import java.util.function.Supplier;
 
 import org.slf4j.Logger;
 
@@ -147,6 +149,15 @@ public class LayeredSlopesMod {
     public static final DeferredBlock<LayeredSlimeBlock> LAYERED_SLIME_BLOCK = BLOCKS.registerBlock("layered_slime_block",
             LayeredSlimeBlock::new, BlockBehaviour.Properties.ofFullCopy(Blocks.SLIME_BLOCK).noOcclusion());
 
+    // The same materials on walls. No items: see LayeredSideBlock.
+    public static final DeferredBlock<LayeredSideBlock> LAYERED_DIRT_SIDE = registerSide("layered_dirt_side",
+            LayeredSideBlock::new, LAYERED_DIRT, BlockBehaviour.Properties.ofFullCopy(Blocks.DIRT));
+    public static final DeferredBlock<LayeredSideBlock> LAYERED_GLOWSTONE_SIDE = registerSide("layered_glowstone_side",
+            LayeredSideBlock::new, LAYERED_GLOWSTONE,
+            BlockBehaviour.Properties.ofFullCopy(Blocks.GLOWSTONE).lightLevel(LayeredGlowstoneBlock::emission));
+    public static final DeferredBlock<LayeredSlimeSideBlock> LAYERED_SLIME_BLOCK_SIDE = registerSide("layered_slime_block_side",
+            LayeredSlimeSideBlock::new, LAYERED_SLIME_BLOCK, BlockBehaviour.Properties.ofFullCopy(Blocks.SLIME_BLOCK));
+
     private static final List<DeferredItem<BlockItem>> LAYERED_ITEMS = List.of(
             ITEMS.registerSimpleBlockItem(LAYERED_DIRT),
             ITEMS.registerSimpleBlockItem(LAYERED_DIRT_PATH),
@@ -234,6 +245,12 @@ public class LayeredSlopesMod {
     private static DeferredBlock<LayeredBlock> registerLayered(String name, Block base) {
         return BLOCKS.registerBlock(name, GravityLayeredBlock::new,
                 BlockBehaviour.Properties.ofFullCopy(base).noOcclusion());
+    }
+
+    private static <B extends LayeredSideBlock> DeferredBlock<B> registerSide(String name,
+            BiFunction<Supplier<? extends LayeredBlock>, BlockBehaviour.Properties, B> factory,
+            Supplier<? extends LayeredBlock> material, BlockBehaviour.Properties properties) {
+        return BLOCKS.registerBlock(name, copied -> factory.apply(material, copied), properties.noOcclusion());
     }
 
     /**

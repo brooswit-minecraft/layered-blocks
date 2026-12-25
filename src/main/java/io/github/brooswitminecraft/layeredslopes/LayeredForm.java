@@ -15,7 +15,7 @@ import net.minecraft.world.level.block.Block;
  * <p>In JSON either the block's id alone, or {@code {"block": id, "layers": 15}}.
  */
 public record LayeredForm(LayeredBlock block, int layers) {
-    private static final Codec<LayeredBlock> BLOCK_CODEC = BuiltInRegistries.BLOCK.byNameCodec()
+    static final Codec<LayeredBlock> BLOCK_CODEC = BuiltInRegistries.BLOCK.byNameCodec()
             .comapFlatMap(LayeredForm::requireLayered, block -> block);
 
     private static final Codec<LayeredForm> FULL_CODEC = RecordCodecBuilder.create(instance -> instance.group(

@@ -51,27 +51,40 @@ public final class LayeredSlimeBlock extends GravityLayeredBlock {
 
     @Override
     public void updateEntityAfterFallOn(BlockGetter level, Entity entity) {
-        BlockState landedOn = level.getBlockState(entity.getOnPos());
-        Vec3 movement = entity.getDeltaMovement();
-        // The game also calls this when an entity bumps its head: a small one still has its feet in the
-        // open part of the cell that a ceiling layer hangs in. Only a landing on top bounces.
-        boolean landed = entity.onGround() && movement.y < 0 && landedOn.is(this);
-        if (!landed || entity.isSuppressingBounce()) {
+        if (landedOn(this, level, entity) && !entity.isSuppressingBounce()) {
+            bounce(entity, level.getBlockState(entity.getOnPos()).getValue(LAYERS));
+        } else {
             super.updateEntityAfterFallOn(level, entity);
-            return;
         }
-        double share = LayerMath.slimeBounce(landedOn.getValue(LAYERS)) * (entity instanceof LivingEntity ? 1.0 : 0.8);
-        entity.setDeltaMovement(movement.x, -movement.y * share, movement.z);
     }
 
     /** Same as vanilla slime. */
     @Override
     public void stepOn(Level level, BlockPos pos, BlockState state, Entity entity) {
+        slowDown(entity);
+        super.stepOn(level, pos, state, entity);
+    }
+
+    /**
+     * Whether an entity came down on top of {@code slime}. The game also calls
+     * {@link #updateEntityAfterFallOn} when an entity bumps its head: a small one still has its feet in the
+     * open part of the cell that a ceiling layer hangs in. Only a landing on top bounces.
+     */
+    static boolean landedOn(Block slime, BlockGetter level, Entity entity) {
+        return entity.onGround() && entity.getDeltaMovement().y < 0 && level.getBlockState(entity.getOnPos()).is(slime);
+    }
+
+    static void bounce(Entity entity, int layers) {
+        Vec3 movement = entity.getDeltaMovement();
+        double share = LayerMath.slimeBounce(layers) * (entity instanceof LivingEntity ? 1.0 : 0.8);
+        entity.setDeltaMovement(movement.x, -movement.y * share, movement.z);
+    }
+
+    static void slowDown(Entity entity) {
         double vertical = Math.abs(entity.getDeltaMovement().y);
         if (vertical < 0.1 && !entity.isSteppingCarefully()) {
             double share = 0.4 + vertical * 0.2;
             entity.setDeltaMovement(entity.getDeltaMovement().multiply(share, 1.0, share));
         }
-        super.stepOn(level, pos, state, entity);
     }
 }

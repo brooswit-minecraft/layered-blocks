@@ -104,6 +104,9 @@ GRASS = {
     "layered_grass": ("Layered Grass", "shovel"),
 }
 
+# Materials that also have a wall form, the block "{name}_side" (LayeredSideBlock).
+SIDES = ("layered_dirt", "layered_glowstone", "layered_slime_block")
+
 # The ordinary block each material is the layered form of, where the name without "layered_" isn't it.
 FULL_BLOCKS = {
     "layered_grass": "minecraft:grass_block",
@@ -140,6 +143,18 @@ def block_model(texture, ceiling, n, translucent=False):
             },
         }],
     }
+
+
+def side_model(texture, n, translucent=False):
+    """Layers on a wall to the north; the blockstate turns it for the other walls."""
+    model = block_model(texture, False, n, translucent)
+    element = model["elements"][0]
+    element["to"] = [16, 16, n]
+    # No uv: the game's own default shows each face the part of the texture that is there in the world.
+    # Edges have a cullface, so the game leaves them out inside a coat that covers several cells.
+    element["faces"] = {d: {"texture": "#all", **({} if d == "south" and n < MAX_LAYERS else {"cullface": d})}
+                        for d in ("down", "up", "north", "south", "west", "east")}
+    return model
 
 
 def dirt_path_model(ceiling, n):
@@ -270,6 +285,17 @@ for name, (display, texture, tool) in MATERIALS.items():
     write(root / "models/item" / f"{name}.json", {"parent": f"{MOD}:block/{name}_floor_8"})
     lang[f"block.{MOD}.{name}"] = display
 
+for name in SIDES:
+    _, texture, _ = MATERIALS[name]
+    variants = {}
+    for turn, support in enumerate(("north", "east", "south", "west")):
+        for n in range(1, MAX_LAYERS + 1):
+            model = f"{name}_side_{n}"
+            if turn == 0:
+                write(root / "models/block" / f"{model}.json", side_model(texture, n, name in TRANSLUCENT))
+            variants[f"layers={n},support={support}"] = {"model": f"{MOD}:block/{model}", **({"y": 90 * turn} if turn else {})}
+    write(root / "blockstates" / f"{name}_side.json", {"variants": variants})
+
 for name, (display, top_texture, side_texture, tool) in AXIS_TEXTURED.items():
     variants = {}
     for ceiling in (False, True):
@@ -285,6 +311,7 @@ for name, (display, top_texture, side_texture, tool) in AXIS_TEXTURED.items():
 write(root / "lang/en_us.json", dict(sorted(lang.items())))
 for tool in ("shovel", "pickaxe", "hoe"):
     names = ([n for n, spec in MATERIALS.items() if spec[2] == tool]
+             + [f"{n}_side" for n in SIDES if MATERIALS[n][2] == tool]
              + [n for n, spec in GRASS.items() if spec[1] == tool]
              + [n for n, spec in AXIS_TEXTURED.items() if spec[3] == tool])
     if names:

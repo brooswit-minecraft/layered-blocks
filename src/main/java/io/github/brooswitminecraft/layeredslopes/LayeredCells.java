@@ -8,15 +8,17 @@ import java.util.function.BooleanSupplier;
 import javax.annotation.Nullable;
 
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.core.GlobalPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.Property;
 
 /**
  * Takes one layer of a material out of a cell, adds one, or moves one to another cell, for any layered
- * block of any mod, on the floor or the ceiling. Each call looks at the world as it is at that moment
+ * block of any mod, on the floor, the ceiling or a wall. Each call looks at the world as it is at that moment
  * and either moves exactly one layer and returns {@code true}, or changes nothing and returns
  * {@code false}. So a caller that spends or gains material only on {@code true} can never lose or double
  * a layer, even when two of them want the last one in the same tick.
@@ -25,7 +27,13 @@ import net.minecraft.world.level.block.state.BlockState;
  * a pair: a last layer can be the very thing the target rests on or hangs from, so the add that was
  * possible before the take fails after it.
  *
- * <p>A call counts only if its cells end up holding the exact material, layers and anchor it asked for,
+ * <p>Where a layer goes is named by the direction to what holds it: {@link Direction#DOWN} for the floor,
+ * {@link Direction#UP} for the ceiling, and the four others for a wall on that side. The methods that take
+ * an {@link Anchor} are the same thing for floor and ceiling only. On a wall a material is another block
+ * (see {@link LayeredMaterials#sideOf}), but callers go on naming the layered block; a material without a
+ * wall form answers {@code false} there.
+ *
+ * <p>A call counts only if its cells end up holding the exact material, layers and support it asked for,
  * once every neighbor has reacted. If a block of another mod turned the change into something else, the
  * cells are put back and the answer is {@code false}. While a call runs, any other call on its cells
  * answers {@code false} too, so a neighbor that reacts by taking a layer can't spend one that is then put
@@ -37,12 +45,14 @@ import net.minecraft.world.level.block.state.BlockState;
  * leave out what it may not touch (unbreakable blocks, claims, builds) before it calls.
  *
  * <p>Adding never spills into the next cell: a full cell answers {@code false}, and the caller may then
- * try the cell above (floor) or below (ceiling), which is an ordinary call of its own. Cells in chunks
+ * try the next cell away from the support, which is an ordinary call of its own. Cells in chunks
  * that aren't loaded, and cells above or below the world, are left alone.
  */
 public final class LayeredCells {
     /** Cells that a call is changing right now. Only the server thread gets here. */
     private static final Set<GlobalPos> CHANGING = new HashSet<>();
+    private static final List<Property<?>> AMOUNT_AND_PLACE =
+            List.of(LayeredBlock.LAYERS, LayeredBlock.ANCHOR, LayeredSideBlock.SUPPORT);
 
     private LayeredCells() {}
 
@@ -52,8 +62,8 @@ public final class LayeredCells {
     }
 
     /**
-     * Takes one layer of {@code material}. A layered block gets one layer thinner and keeps its anchor
-     * and every other property; its last layer leaves air. An ordinary block of the same material (see
+     * Takes one layer of {@code material}. Layers on a floor, ceiling or wall get one thinner and keep their
+     * support and every other property; the last layer leaves air. An ordinary block of the same material (see
      * {@link LayeredMaterials}) becomes its layered block, one layer short of full, and keeps the
      * properties both blocks have, such as snowy grass. Fails if the cell holds anything else. As with any
      * change to a block, neighbors react: snow on top falls off once the block is no longer full.
@@ -63,39 +73,61 @@ public final class LayeredCells {
         return after != null && change(level, pos.immutable(), after);
     }
 
-    /** Whether {@link #addLayer} would succeed right now. */
+    /** Whether {@link #addLayer(ServerLevel, BlockPos, LayeredBlock, Anchor)} would succeed right now. */
     public static boolean canAddLayer(ServerLevel level, BlockPos pos, LayeredBlock material, Anchor anchor) {
-        return afterAdding(level, pos, material, anchor, null) != null;
+        return canAddLayer(level, pos, material, support(anchor));
+    }
+
+    /** Whether {@link #addLayer(ServerLevel, BlockPos, LayeredBlock, Direction)} would succeed right now. */
+    public static boolean canAddLayer(ServerLevel level, BlockPos pos, LayeredBlock material, Direction support) {
+        return afterAdding(new View(level, null, null), pos, material, support) != null;
+    }
+
+    /** {@link #addLayer(ServerLevel, BlockPos, LayeredBlock, Direction)} for floor and ceiling. */
+    public static boolean addLayer(ServerLevel level, BlockPos pos, LayeredBlock material, Anchor anchor) {
+        return addLayer(level, pos, material, support(anchor));
     }
 
     /**
-     * Adds one layer of {@code material}. A stack of that material on that anchor gets one layer thicker
+     * Adds one layer of {@code material}. A stack of that material on that support gets one layer thicker
      * and keeps every other property. In air a new single layer starts, but only where it would stay:
      * on the floor with something below, on the ceiling with something above and air below (the rule
-     * {@link GravityLayeredBlock} settles by). Fails if the stack is full, and for any other block:
-     * nothing is replaced, not even plants, snow or water.
+     * {@link GravityLayeredBlock} settles by), on a wall whose face is solid all over (see
+     * {@link LayeredSideBlock}). Fails if the stack is full, and for any other block: nothing is replaced,
+     * not even plants, snow or water.
      */
-    public static boolean addLayer(ServerLevel level, BlockPos pos, LayeredBlock material, Anchor anchor) {
-        BlockState after = afterAdding(level, pos, material, anchor, null);
+    public static boolean addLayer(ServerLevel level, BlockPos pos, LayeredBlock material, Direction support) {
+        BlockState after = afterAdding(new View(level, null, null), pos, material, support);
         return after != null && change(level, pos.immutable(), after);
     }
 
-    /** Whether {@link #moveLayer} would succeed right now. */
+    /** Whether {@link #moveLayer(ServerLevel, BlockPos, BlockPos, LayeredBlock, Anchor)} would succeed right now. */
     public static boolean canMoveLayer(ServerLevel level, BlockPos from, BlockPos to, LayeredBlock material, Anchor anchor) {
+        return canMoveLayer(level, from, to, material, support(anchor));
+    }
+
+    /** Whether {@link #moveLayer(ServerLevel, BlockPos, BlockPos, LayeredBlock, Direction)} would succeed right now. */
+    public static boolean canMoveLayer(ServerLevel level, BlockPos from, BlockPos to, LayeredBlock material, Direction support) {
         BlockState left = afterTaking(level, from, material);
-        return left != null && afterMoving(level, from, left, to, material, anchor) != null;
+        return left != null && afterMoving(level, from, left, to, material, support) != null;
+    }
+
+    /** {@link #moveLayer(ServerLevel, BlockPos, BlockPos, LayeredBlock, Direction)} for floor and ceiling. */
+    public static boolean moveLayer(ServerLevel level, BlockPos from, BlockPos to, LayeredBlock material, Anchor anchor) {
+        return moveLayer(level, from, to, material, support(anchor));
     }
 
     /**
-     * Moves one layer of {@code material} from {@code from} onto the {@code anchor} stack at {@code to}:
-     * a {@link #takeLayer} and an {@link #addLayer} that either both happen or both don't. The target is
-     * judged by how things stand once the layer has left, so a last layer can't move to a place that only
-     * it held up, whether that place is empty or already has a stack. If either cell doesn't end up as
-     * asked, both are put back as they were.
+     * Moves one layer of {@code material} from {@code from} onto the stack at {@code to} that
+     * {@code support} holds: a {@link #takeLayer} and an {@link #addLayer} that either both happen or both
+     * don't. The target is judged by how things stand once the layer has left, so a last layer can't move
+     * to a place that only it held up, whether that place is empty or already has a stack, and none can
+     * start on a wall that is no longer solid without it. If either cell doesn't end up as asked, both are
+     * put back as they were.
      */
-    public static boolean moveLayer(ServerLevel level, BlockPos from, BlockPos to, LayeredBlock material, Anchor anchor) {
+    public static boolean moveLayer(ServerLevel level, BlockPos from, BlockPos to, LayeredBlock material, Direction support) {
         BlockState left = afterTaking(level, from, material);
-        BlockState grown = left == null ? null : afterMoving(level, from, left, to, material, anchor);
+        BlockState grown = left == null ? null : afterMoving(level, from, left, to, material, support);
         return grown != null && changeBoth(level, from.immutable(), left, to.immutable(), grown);
     }
 
@@ -155,14 +187,14 @@ public final class LayeredCells {
     }
 
     /**
-     * Whether a cell holds the same block, with the same layers on the same anchor. Other properties may
+     * Whether a cell holds the same block, with the same layers on the same support. Other properties may
      * differ, because neighbors change them for good reasons: grass stops being snowy when its snow falls off.
      */
     private static boolean holds(ServerLevel level, BlockPos pos, BlockState wanted) {
         BlockState now = level.getBlockState(pos);
-        return now == wanted || now.is(wanted.getBlock()) && (!(wanted.getBlock() instanceof LayeredBlock)
-                || now.getValue(LayeredBlock.LAYERS).equals(wanted.getValue(LayeredBlock.LAYERS))
-                        && now.getValue(LayeredBlock.ANCHOR) == wanted.getValue(LayeredBlock.ANCHOR));
+        return now == wanted || now.is(wanted.getBlock())
+                && AMOUNT_AND_PLACE.stream().allMatch(property -> !wanted.hasProperty(property)
+                        || now.getValue(property).equals(wanted.getValue(property)));
     }
 
     /** Runs a change that no other call may interfere with in {@code cells}. */
@@ -194,7 +226,7 @@ public final class LayeredCells {
         if (form.layers() == LayerMath.MIN_LAYERS) {
             return Blocks.AIR.defaultBlockState();
         }
-        BlockState thinner = state.is(material) ? state
+        BlockState thinner = state.hasProperty(LayeredBlock.LAYERS) ? state
                 : material.withPropertiesOf(state).setValue(LayeredBlock.ANCHOR, restingAnchor(level, pos));
         return thinner.setValue(LayeredBlock.LAYERS, form.layers() - 1);
     }
@@ -202,25 +234,29 @@ public final class LayeredCells {
     /** The target after a move, seen with the source already as thin as the move leaves it. */
     @Nullable
     private static BlockState afterMoving(ServerLevel level, BlockPos from, BlockState left, BlockPos to,
-            LayeredBlock material, Anchor anchor) {
-        return from.equals(to) ? null : afterAdding(level, to, material, anchor, left.isAir() ? from : null);
+            LayeredBlock material, Direction support) {
+        return from.equals(to) ? null : afterAdding(new View(level, from, left), to, material, support);
     }
 
-    /** @param emptied a cell to count as air although it isn't yet, or null */
     @Nullable
-    private static BlockState afterAdding(ServerLevel level, BlockPos pos, LayeredBlock material, Anchor anchor,
-            @Nullable BlockPos emptied) {
-        if (!isOpen(level, pos)) {
+    private static BlockState afterAdding(View view, BlockPos pos, LayeredBlock material, Direction support) {
+        if (!isOpen(view.level, pos)) {
             return null;
         }
-        BlockState state = level.getBlockState(pos);
+        return support.getAxis().isHorizontal() ? afterAddingToWall(view, pos, material, support)
+                : afterAddingToFloorOrCeiling(view, pos, material, support == Direction.UP ? Anchor.CEILING : Anchor.FLOOR);
+    }
+
+    @Nullable
+    private static BlockState afterAddingToFloorOrCeiling(View view, BlockPos pos, LayeredBlock material, Anchor anchor) {
+        BlockState state = view.at(pos);
         LayeredSupport.Action needed = anchor.isCeiling()
                 ? LayeredSupport.Action.LAYER_UPWARD : LayeredSupport.Action.ORDINARY;
-        boolean stays = support(level, pos, emptied) == needed;
+        boolean stays = resting(view, pos) == needed;
         if (state.is(material)) {
             int layers = state.getValue(LayeredBlock.LAYERS);
             // A stack that is there already only has to stay when the cell right above or below it empties.
-            boolean losesNeighbor = pos.above().equals(emptied) || pos.below().equals(emptied);
+            boolean losesNeighbor = view.empties(pos.above()) || view.empties(pos.below());
             return state.getValue(LayeredBlock.ANCHOR) == anchor && LayerMath.canAddLayer(layers) && (stays || !losesNeighbor)
                     ? state.setValue(LayeredBlock.LAYERS, layers + 1) : null;
         }
@@ -230,16 +266,49 @@ public final class LayeredCells {
                 : null;
     }
 
+    @Nullable
+    private static BlockState afterAddingToWall(View view, BlockPos pos, LayeredBlock material, Direction support) {
+        BlockPos wallPos = pos.relative(support);
+        if (!view.level.isLoaded(wallPos)) {
+            return null;
+        }
+        BlockState state = view.at(pos);
+        BlockState wall = view.at(wallPos);
+        if (state.getBlock() instanceof LayeredSideBlock side && side.material() == material) {
+            int layers = state.getValue(LayeredSideBlock.LAYERS);
+            return state.getValue(LayeredSideBlock.SUPPORT) == support && LayerMath.canAddLayer(layers)
+                    && LayeredSideBlock.isHeldBy(wall) ? state.setValue(LayeredSideBlock.LAYERS, layers + 1) : null;
+        }
+        if (!state.isAir() || !LayeredSideBlock.canStartOn(view.level, wallPos, wall, support)) {
+            return null;
+        }
+        return LayeredMaterials.sideOf(material)
+                .map(side -> side.defaultBlockState().setValue(LayeredSideBlock.SUPPORT, support)
+                        .setValue(LayeredSideBlock.LAYERS, LayerMath.MIN_LAYERS))
+                .orElse(null);
+    }
+
+    private static Direction support(Anchor anchor) {
+        return anchor.isCeiling() ? Direction.UP : Direction.DOWN;
+    }
+
     /** A block that hangs from something with only air below it stays up there when it gets thinner. */
     private static Anchor restingAnchor(ServerLevel level, BlockPos pos) {
-        return support(level, pos, null) == LayeredSupport.Action.LAYER_UPWARD ? Anchor.CEILING : Anchor.FLOOR;
+        return resting(new View(level, null, null), pos) == LayeredSupport.Action.LAYER_UPWARD ? Anchor.CEILING : Anchor.FLOOR;
     }
 
-    private static LayeredSupport.Action support(ServerLevel level, BlockPos pos, @Nullable BlockPos emptied) {
-        return LayeredSupport.resolve(supports(level, pos.below(), emptied), supports(level, pos.above(), emptied));
+    private static LayeredSupport.Action resting(View view, BlockPos pos) {
+        return LayeredSupport.resolve(!view.at(pos.below()).isAir(), !view.at(pos.above()).isAir());
     }
 
-    private static boolean supports(ServerLevel level, BlockPos pos, @Nullable BlockPos emptied) {
-        return !pos.equals(emptied) && !level.getBlockState(pos).isAir();
+    /** The world, but with {@code left} in {@code from} already, if a layer is about to leave that cell. */
+    private record View(ServerLevel level, @Nullable BlockPos from, @Nullable BlockState left) {
+        BlockState at(BlockPos pos) {
+            return pos.equals(from) ? left : level.getBlockState(pos);
+        }
+
+        boolean empties(BlockPos pos) {
+            return pos.equals(from) && left.isAir();
+        }
     }
 }
