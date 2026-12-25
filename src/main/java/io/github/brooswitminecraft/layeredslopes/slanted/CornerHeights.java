@@ -8,10 +8,12 @@ import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.LevelReader;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.chunk.LevelChunk;
 
 import io.github.brooswitminecraft.layeredslopes.Anchor;
 import io.github.brooswitminecraft.layeredslopes.LayeredBlock;
+import io.github.brooswitminecraft.layeredslopes.LayeredSnowBlock;
 
 /**
  * Samples the four shared corner heights of a {@link LayeredBlock} cell from whatever neighbor
@@ -222,6 +224,35 @@ public final class CornerHeights {
      * -- edge, diagonal, or a different Y in the same already-loaded column alike -- is always
      * treated as neutral rather than read.
      */
+    /** Preserve the original classification; snow/powder metadata is used only per shared junction. */
+    private record Contact(SharedCornerMath.Cell cell, boolean snowLayer, boolean powder) {
+        private static final Contact NEUTRAL = new Contact(SharedCornerMath.Cell.NEUTRAL, false, false);
+
+        static Contact of(BlockState state, Anchor anchor, SharedCornerMath.Cell cell, int dy) {
+            return new Contact(cell, cell.eligible() && state.getBlock() instanceof LayeredSnowBlock,
+                    dy == 0 && anchor == Anchor.FLOOR && state.is(Blocks.POWDER_SNOW));
+        }
+
+        boolean otherLayer() { return cell.eligible() && !snowLayer; }
+        SharedCornerMath.Cell forJunction(boolean snowy) {
+            return snowy && powder ? SharedCornerMath.Cell.FULL_BLOCK : cell;
+        }
+    }
+
+    /**
+     * Powder snow occupies a full visible volume despite having no ordinary collision. Join
+     * it to floor snow layers only at all-snow junctions, using the same profile for mesh
+     * and collision. A mixed-material corner retains the original empty classification so
+     * adjacent non-snow layered blocks still share exactly the same corner with snow.
+     * Powder snow itself remains the unmodified vanilla block.
+     */
+    private static java.util.OptionalDouble snowJunction(Contact a, Contact b, Contact c, Contact d) {
+        boolean snowy = (a.snowLayer || b.snowLayer || c.snowLayer || d.snowLayer)
+                && !(a.otherLayer() || b.otherLayer() || c.otherLayer() || d.otherLayer());
+        return SharedCornerMath.junctionHeight(a.forJunction(snowy), b.forJunction(snowy),
+                c.forJunction(snowy), d.forJunction(snowy));
+    }
+
     private static SharedCornerMath.Cell resolveNeighbor(BlockGetter level, BlockPos pos, Anchor anchor) {
         BlockState sameY = resolveLoadedState(level, pos);
         if (sameY == null) {
@@ -245,12 +276,33 @@ public final class CornerHeights {
         return SharedCornerMath.Cell.NEUTRAL;
     }
 
+    private static Contact resolveSnowNeighbor(BlockGetter level, BlockPos pos, Anchor anchor) {
+        BlockState sameY = resolveLoadedState(level, pos);
+        if (sameY == null) {
+            return Contact.NEUTRAL;
+        }
+        SharedCornerMath.Cell classified = resolve(sameY, anchor, level, pos, 0);
+        if (classified.kind() != SharedCornerMath.Kind.NEUTRAL) {
+            return Contact.of(sameY, anchor, classified, 0);
+        }
+        for (int dy : CROSS_Y_DY) {
+            BlockPos abovePos = pos.above(dy);
+            BlockState neighbor = resolveLoadedState(level, abovePos);
+            if (neighbor == null) continue;
+            SharedCornerMath.Cell resolved = resolve(neighbor, anchor, level, abovePos, dy);
+            if (resolved.eligible()) return Contact.of(neighbor, anchor, resolved, dy);
+        }
+        return Contact.NEUTRAL;
+    }
+
     /**
      * Computes all four shared corner heights for the cell at {@code pos}, bridging only with
      * neighbors anchored the same way as {@code self} (see class doc).
      */
     public static Corners sample(BlockGetter level, BlockPos pos, BlockState self) {
         Anchor anchor = self.getValue(LayeredBlock.ANCHOR);
+        if (anchor == Anchor.FLOOR && self.getBlock() instanceof LayeredSnowBlock)
+            return sampleSnowFloor(level, pos, self);
         SharedCornerMath.Cell center = resolve(self, anchor, level, pos);
 
         SharedCornerMath.Cell north = resolveNeighbor(level, pos.north(), anchor);
@@ -267,5 +319,25 @@ public final class CornerHeights {
                 SharedCornerMath.junctionHeight(north, northEast, center, east),
                 SharedCornerMath.junctionHeight(west, center, southWest, south),
                 SharedCornerMath.junctionHeight(center, east, south, southEast));
+    }
+
+    private static Corners sampleSnowFloor(BlockGetter level, BlockPos pos, BlockState self) {
+        Anchor anchor = self.getValue(LayeredBlock.ANCHOR);
+        Contact center = Contact.of(self, anchor, resolve(self, anchor, level, pos), 0);
+
+        Contact north = resolveSnowNeighbor(level, pos.north(), anchor);
+        Contact south = resolveSnowNeighbor(level, pos.south(), anchor);
+        Contact west = resolveSnowNeighbor(level, pos.west(), anchor);
+        Contact east = resolveSnowNeighbor(level, pos.east(), anchor);
+        Contact northWest = resolveSnowNeighbor(level, pos.north().west(), anchor);
+        Contact northEast = resolveSnowNeighbor(level, pos.north().east(), anchor);
+        Contact southWest = resolveSnowNeighbor(level, pos.south().west(), anchor);
+        Contact southEast = resolveSnowNeighbor(level, pos.south().east(), anchor);
+
+        return new Corners(
+                snowJunction(northWest, north, west, center),
+                snowJunction(north, northEast, center, east),
+                snowJunction(west, center, southWest, south),
+                snowJunction(center, east, south, southEast));
     }
 }
