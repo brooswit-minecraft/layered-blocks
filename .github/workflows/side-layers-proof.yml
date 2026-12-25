@@ -1,0 +1,43 @@
+# Only on this branch, never for a PR. Runs the server tests of the wall layer fixes twice: with the
+# four changed files as they were before, where the new tests must fail, and with the fixes.
+name: Side layers proof
+
+on:
+  push:
+    branches: [claude/side-layers-proof]
+
+permissions:
+  contents: read
+
+env:
+  BEFORE: b8c6dd3151cc1378cfd0624704dbc88c9dec86fb
+
+jobs:
+  proof:
+    strategy:
+      fail-fast: false
+      matrix:
+        fixes: [before, after]
+    name: ${{ matrix.fixes }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Put the old code back under the new tests
+        if: matrix.fixes == 'before'
+        run: |
+          cd src/main/java/io/github/brooswitminecraft/layeredslopes
+          git checkout "$BEFORE" -- LayeredSideBlock.java LayeredCells.java LayeredMaterials.java LayeredSlopesMod.java
+          git diff --cached --stat
+      - name: Run GameTests
+        run: |
+          set -o pipefail
+          ./gradlew runGameTestServer --no-daemon 2>&1 | tee gametest.log
+          python3 scripts/check_gametest_count.py gametest.log
