@@ -64,6 +64,7 @@
     "minecraft:sand": "dynamicterrain:layered_sand",
     "minecraft:sandstone": "dynamicterrain:layered_sandstone",
     "minecraft:sculk": "dynamicterrain:layered_sculk",
+    "minecraft:slime_block": "dynamicterrain:layered_slime_block",
     "minecraft:smooth_basalt": "dynamicterrain:layered_smooth_basalt",
     "minecraft:smooth_stone": "dynamicterrain:layered_smooth_stone",
     "minecraft:snow_block": "dynamicterrain:layered_snow_block",

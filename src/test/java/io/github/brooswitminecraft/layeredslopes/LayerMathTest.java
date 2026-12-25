@@ -106,6 +106,16 @@ class LayerMathTest {
         assertTrue(LayerMath.shouldMeltInLight(15));
     }
 
+    @Test
+    void slimeGrowsFromAlmostOrdinaryToVanilla() {
+        assertEquals(1, LayerMath.slimeBounce(16));
+        assertEquals(0.5, LayerMath.slimeBounce(4));
+        assertEquals(0.25, LayerMath.slimeBounce(1));
+        assertEquals(0, LayerMath.slimeFallDamage(16));
+        assertEquals(0.75f, LayerMath.slimeFallDamage(4));
+        assertEquals(0.9375f, LayerMath.slimeFallDamage(1));
+    }
+
     /**
      * MINECRAFT-635 (self-review, comment 58652): a real regression guard for Tayne's playtest
      * finding (comment 58648) -- migrated snow melting via light must drop nothing, matching

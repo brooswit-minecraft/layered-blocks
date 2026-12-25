@@ -144,6 +144,8 @@ public class LayeredSlopesMod {
 
     public static final DeferredBlock<LayeredBlock> LAYERED_GRASS = BLOCKS.registerBlock("layered_grass",
             LayeredGrassBlock::new, BlockBehaviour.Properties.ofFullCopy(Blocks.GRASS_BLOCK).noOcclusion());
+    public static final DeferredBlock<LayeredSlimeBlock> LAYERED_SLIME_BLOCK = BLOCKS.registerBlock("layered_slime_block",
+            LayeredSlimeBlock::new, BlockBehaviour.Properties.ofFullCopy(Blocks.SLIME_BLOCK).noOcclusion());
 
     private static final List<DeferredItem<BlockItem>> LAYERED_ITEMS = List.of(
             ITEMS.registerSimpleBlockItem(LAYERED_DIRT),
@@ -218,7 +220,8 @@ public class LayeredSlopesMod {
             ITEMS.registerSimpleBlockItem(LAYERED_RED_NETHER_BRICKS),
             ITEMS.registerSimpleBlockItem(LAYERED_CRACKED_NETHER_BRICKS),
             ITEMS.registerSimpleBlockItem(LAYERED_POLISHED_BLACKSTONE_BRICKS),
-            ITEMS.registerSimpleBlockItem(LAYERED_CRACKED_POLISHED_BLACKSTONE_BRICKS));
+            ITEMS.registerSimpleBlockItem(LAYERED_CRACKED_POLISHED_BLACKSTONE_BRICKS),
+            ITEMS.registerSimpleBlockItem(LAYERED_SLIME_BLOCK));
 
     /**
      * Every material registered here is backed by {@link GravityLayeredBlock}

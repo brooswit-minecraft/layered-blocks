@@ -38,6 +38,19 @@ public final class LayerMath {
         return layers < 8;
     }
 
+    /**
+     * Share of a landing's speed that slime this thick gives back. Bounce height goes with the square
+     * of the speed, so the square root makes it grow evenly: 1/16 of the height per layer.
+     */
+    public static double slimeBounce(int layers) {
+        return Math.sqrt((double) layers / MAX_LAYERS);
+    }
+
+    /** Share of the usual fall damage left on slime this thick: none on a full block, 15/16 on one layer. */
+    public static float slimeFallDamage(int layers) {
+        return (float) (MAX_LAYERS - layers) / MAX_LAYERS;
+    }
+
     /** Vanilla {@code SnowLayerBlock}'s own {@code LAYERS} property range (1-8 eighths of a block). */
     public static final int MIN_VANILLA_SNOW_LAYERS = 1;
     public static final int MAX_VANILLA_SNOW_LAYERS = 8;
