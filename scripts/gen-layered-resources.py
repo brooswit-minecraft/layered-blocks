@@ -165,6 +165,19 @@ def nylium_model(texture, ceiling, n):
     return model
 
 
+def podzol_model(ceiling, n):
+    # Vanilla podzol cut to n layers: podzol only on the upper face, its own side texture, dirt below.
+    # The strip of needles is the top of the side texture, so a layer shows the top n rows.
+    model = block_model("minecraft:block/podzol_top", ceiling, n)
+    model["textures"] = {"top": "minecraft:block/podzol_top", "side": "minecraft:block/podzol_side",
+                         "bottom": "minecraft:block/dirt", "particle": "minecraft:block/podzol_side"}
+    for direction, face in model["elements"][0]["faces"].items():
+        face["texture"] = "#top" if direction == "up" else "#bottom" if direction == "down" else "#side"
+        if direction not in ("up", "down"):
+            face["uv"] = [0, 0, 16, n]
+    return model
+
+
 def grass_model(ceiling, n, snowy=False):
     if ceiling:
         # Grass does not grow downward, and nothing meaningfully sits "above" a ceiling
@@ -236,6 +249,7 @@ for name, (display, texture, tool) in MATERIALS.items():
         for n in range(1, MAX_LAYERS + 1):
             model = f"{name}_{anchor}_{n}"
             write(root / "models/block" / f"{model}.json", dirt_path_model(ceiling, n) if name == "layered_dirt_path"
+                  else podzol_model(ceiling, n) if name == "layered_podzol"
                   else nylium_model(texture, ceiling, n) if name in ("layered_warped_nylium", "layered_crimson_nylium")
                   else block_model(texture, ceiling, n, name in TRANSLUCENT))
             variants[f"anchor={anchor},layers={n}"] = {"model": f"{MOD}:block/{model}"}

@@ -1,6 +1,6 @@
 import unittest
 
-from check_layered_resources import registered_material_names
+from check_layered_resources import FACE_TEXTURES, check_face_textures, face_texture_errors, registered_material_names
 
 SAMPLE_JAVA = """
 public static final DeferredBlock<LayeredBlock> LAYERED_STONE = registerLayered("layered_stone", Blocks.STONE);
@@ -18,6 +18,36 @@ class RegisteredMaterialNamesTest(unittest.TestCase):
     def test_empty_source_fails_closed_instead_of_silently_passing(self):
         with self.assertRaises(SystemExit):
             registered_material_names("no registry calls in here")
+
+
+def model(up, side, down, side_uv):
+    faces = {d: {"uv": side_uv, "texture": side} for d in ("north", "south", "west", "east")}
+    faces["up"] = {"uv": [0, 0, 16, 16], "texture": up}
+    faces["down"] = {"uv": [0, 0, 16, 16], "texture": down}
+    return {"textures": {"all": "minecraft:block/podzol_top", "top": "minecraft:block/podzol_top",
+                         "side": "minecraft:block/podzol_side", "bottom": "minecraft:block/dirt"},
+            "elements": [{"faces": faces}]}
+
+
+class FaceTexturesTest(unittest.TestCase):
+    PODZOL = FACE_TEXTURES["layered_podzol"]
+
+    def test_podzol_top_on_every_face_is_reported(self):
+        # Exactly what 0.9.1 shipped: needles down the sides and underneath.
+        errors = face_texture_errors("p", model("#all", "#all", "#all", [0, 8, 16, 16]), 8, self.PODZOL)
+        self.assertEqual(len(errors), 5)
+
+    def test_vanilla_faces_pass(self):
+        self.assertEqual(face_texture_errors("p", model("#top", "#side", "#bottom", [0, 0, 16, 8]), 8, self.PODZOL), [])
+
+    def test_side_rows_must_start_at_the_needles(self):
+        errors = face_texture_errors("p", model("#top", "#side", "#bottom", [0, 8, 16, 16]), 8, self.PODZOL)
+        self.assertEqual(len(errors), 4)
+
+    def test_generated_files_match(self):
+        errors = []
+        check_face_textures(errors)
+        self.assertEqual(errors, [])
 
 
 if __name__ == "__main__":

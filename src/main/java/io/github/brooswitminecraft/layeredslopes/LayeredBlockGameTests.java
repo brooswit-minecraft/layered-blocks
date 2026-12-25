@@ -10,6 +10,8 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.BlockItem;
+import net.minecraft.world.item.CreativeModeTab;
+import net.minecraft.world.item.CreativeModeTabs;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.BucketItem;
@@ -297,6 +299,8 @@ public final class LayeredBlockGameTests {
      * runtime proof that a few representative NEW registrations -- including the two with a
      * documented intentional vanilla-behavior difference, Obsidian and Magma Block -- actually
      * resolve under this mod's namespace and go through the exact same placement/drop path).
+     * Podzol and mossy cobblestone are here because a player asked for them: both must also be in
+     * the creative inventory, where they are picked from.
      */
     @GameTest(template = "flat_platform")
     public static void sampleOfNewMaterialsResolvesPlacesAndDrops(GameTestHelper helper) {
@@ -306,15 +310,23 @@ public final class LayeredBlockGameTests {
             LayeredSlopesMod.LAYERED_MAGMA_BLOCK.get(),
             LayeredSlopesMod.LAYERED_MOSS_BLOCK.get(),
             LayeredSlopesMod.LAYERED_CRACKED_NETHER_BRICKS.get(),
+            LayeredSlopesMod.LAYERED_PODZOL.get(),
+            LayeredSlopesMod.LAYERED_MOSSY_COBBLESTONE.get(),
         };
+        CreativeModeTab naturalBlocks = BuiltInRegistries.CREATIVE_MODE_TAB.getOrThrow(CreativeModeTabs.NATURAL_BLOCKS);
+        naturalBlocks.buildContents(new CreativeModeTab.ItemDisplayParameters(
+                helper.getLevel().enabledFeatures(), false, helper.getLevel().registryAccess()));
         for (int i = 0; i < sample.length; i++) {
             LayeredBlock block = sample[i];
-            BlockPos pos = new BlockPos(1 + i, 1, 1);
+            // Rows of four: the drop search below must stay inside this test's own plot.
+            BlockPos pos = new BlockPos(1 + i % 4, 1, 1 + i / 4);
             BlockPos absolute = helper.absolutePos(pos);
 
             ResourceLocation id = BuiltInRegistries.BLOCK.getKey(block);
             helper.assertTrue(id.getNamespace().equals(LayeredSlopesMod.LEGACY_NAMESPACE),
                     block + " must be registered under the legacy " + LayeredSlopesMod.LEGACY_NAMESPACE + " namespace, got " + id);
+            helper.assertTrue(naturalBlocks.contains(new ItemStack(block.asItem())),
+                    id + " must be in the Natural Blocks creative tab");
 
             helper.setBlock(pos, Blocks.AIR.defaultBlockState());
             BlockPlaceContext context = placeContextAt(helper, new ItemStack(block.asItem()), absolute);
@@ -331,7 +343,7 @@ public final class LayeredBlockGameTests {
 
         helper.succeedWhen(() -> {
             long droppedKinds = helper.getLevel()
-                    .getEntitiesOfClass(ItemEntity.class, new AABB(helper.absolutePos(new BlockPos(1, 1, 1))).inflate(sample.length + 1.5))
+                    .getEntitiesOfClass(ItemEntity.class, new AABB(helper.absolutePos(new BlockPos(1, 1, 1))).inflate(5.5))
                     .stream()
                     .map(e -> e.getItem().getItem())
                     .distinct()
