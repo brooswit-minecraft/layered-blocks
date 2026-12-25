@@ -1,6 +1,7 @@
 {
   "block.dynamicterrain.layered_andesite": "Layered Andesite",
   "block.dynamicterrain.layered_basalt": "Layered Basalt",
+  "block.dynamicterrain.layered_bedrock": "Layered Bedrock",
   "block.dynamicterrain.layered_black_terracotta": "Layered Black Terracotta",
   "block.dynamicterrain.layered_blackstone": "Layered Blackstone",
   "block.dynamicterrain.layered_blue_terracotta": "Layered Blue Terracotta",
@@ -14,6 +15,7 @@
   "block.dynamicterrain.layered_cracked_deepslate_tiles": "Layered Cracked Deepslate Tiles",
   "block.dynamicterrain.layered_cracked_nether_bricks": "Layered Cracked Nether Bricks",
   "block.dynamicterrain.layered_cracked_stone_bricks": "Layered Cracked Stone Bricks",
+  "block.dynamicterrain.layered_crimson_nylium": "Layered Crimson Nylium",
   "block.dynamicterrain.layered_crying_obsidian": "Layered Crying Obsidian",
   "block.dynamicterrain.layered_cyan_terracotta": "Layered Cyan Terracotta",
   "block.dynamicterrain.layered_deepslate": "Layered Deepslate",
@@ -24,6 +26,7 @@
   "block.dynamicterrain.layered_dirt_path": "Layered Dirt Path",
   "block.dynamicterrain.layered_dripstone_block": "Layered Dripstone Block",
   "block.dynamicterrain.layered_end_stone": "Layered End Stone",
+  "block.dynamicterrain.layered_glowstone": "Layered Glowstone",
   "block.dynamicterrain.layered_granite": "Layered Granite",
   "block.dynamicterrain.layered_grass": "Layered Grass",
   "block.dynamicterrain.layered_gravel": "Layered Gravel",
@@ -54,6 +57,7 @@
   "block.dynamicterrain.layered_red_terracotta": "Layered Red Terracotta",
   "block.dynamicterrain.layered_sand": "Layered Sand",
   "block.dynamicterrain.layered_sandstone": "Layered Sandstone",
+  "block.dynamicterrain.layered_sculk": "Layered Sculk",
   "block.dynamicterrain.layered_smooth_basalt": "Layered Smooth Basalt",
   "block.dynamicterrain.layered_smooth_stone": "Layered Smooth Stone",
   "block.dynamicterrain.layered_snow_block": "Layered Snow Block",
@@ -63,6 +67,7 @@
   "block.dynamicterrain.layered_stone_bricks": "Layered Stone Bricks",
   "block.dynamicterrain.layered_terracotta": "Layered Terracotta",
   "block.dynamicterrain.layered_tuff": "Layered Tuff",
+  "block.dynamicterrain.layered_warped_nylium": "Layered Warped Nylium",
   "block.dynamicterrain.layered_white_terracotta": "Layered White Terracotta",
   "block.dynamicterrain.layered_yellow_terracotta": "Layered Yellow Terracotta"
 }

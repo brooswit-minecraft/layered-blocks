@@ -18,7 +18,8 @@ standalone Gradle build that is never part of Layered Blocks' own build or relea
 
 Usage (from the Layered Blocks repository root, under a display such as xvfb-run):
   join_check.py --scenario NAME --server-jars A.jar[,B.jar] --client-jars C.jar[,D.jar]
-                --expect-slopes true|false [--expect-config true|false] [--expect-refused]
+                --expect-slopes true|false [--expect-config true|false] [--expect-refused | --expect-registry-missing name[,name...]]
+                [--seed-world-with-old]
                 [--server-config true|false] [--then-server-jars E.jar --then-expect-slopes true|false]
 
 --expect-slopes is the effective state (render and collision); --expect-config is the
@@ -62,7 +63,7 @@ LEVEL = 'joincheck'
 FLAT_TOP = 4 / 16
 EPSILON = 1.0e-4
 
-# The oldest Layered Blocks release a client may still run (no Layered Block Slopes API). Pinned
+# Legacy Layered Blocks probe compile baseline (no Layered Block Slopes API). Pinned
 # by sha512, verified after download.
 OLD_CLIENT = {
     'version': '0.7.0',
@@ -176,6 +177,33 @@ def evaluate_refusal(client_report, server_log, file_value, expect_config):
     return {'passed': True, 'refused': True, 'config': expect_config, 'screen': texts}
 
 
+REGISTRY_REFUSAL_MESSAGE = 'The server send registries with unknown keys:'
+
+
+def evaluate_registry_refusal(client_report, server_records, server_log, file_value, expect_config, materials):
+    """Only an explicit, exact additive registry mismatch may replace a successful join expectation."""
+    problems = []
+    if file_value is not expect_config:
+        problems.append(f'server config changed: {file_value}, expected {expect_config}')
+    if not client_report.get('refused') or client_report.get('join') != 1:
+        problems.append('expected first-login registry refusal')
+    if client_report.get('samples') or server_records:
+        problems.append('client reached world or server recorded a successful login')
+    texts = ' | '.join(client_report.get('texts', []))
+    if REGISTRY_REFUSAL_MESSAGE not in texts:
+        problems.append('disconnect screen is not the NeoForge unknown registry keys refusal')
+    expected = {(kind, material) for kind in ('block', 'item') for material in materials}
+    actual = set(re.findall(r'ResourceKey\[minecraft:([a-z_]+) / ([a-z0-9_.:/-]+)\]', texts))
+    if actual != expected:
+        problems.append(f'missing registry keys differ: expected {sorted(expected)!r}, got {sorted(actual)!r}')
+    if 'lost connection: Disconnected' not in server_log:
+        problems.append('server did not log a clean early disconnect')
+    if problems:
+        raise JoinCheckError('; '.join(problems))
+    return {'passed': True, 'registry_refused': True, 'config': expect_config,
+            'missing_keys': sorted(actual), 'screen': texts}
+
+
 def fetch_old_client(cache):
     target = cache / f'layeredslopes-{OLD_CLIENT["version"]}.jar'
     if not target.exists():
@@ -213,7 +241,10 @@ def main(argv):
     parser.add_argument('--client-jars', required=True)
     parser.add_argument('--expect-slopes', required=True, type=parse_bool)
     parser.add_argument('--expect-config', type=parse_bool)
-    parser.add_argument('--expect-refused', action='store_true')
+    rejection = parser.add_mutually_exclusive_group()
+    rejection.add_argument('--expect-refused', action='store_true')
+    rejection.add_argument('--expect-registry-missing')
+    parser.add_argument('--seed-world-with-old', action='store_true')
     parser.add_argument('--server-config', type=parse_bool)
     parser.add_argument('--server-config-location', choices=('instance', 'world'), default='instance')
     parser.add_argument('--then-server-jars')
@@ -224,6 +255,9 @@ def main(argv):
     if (args.then_server_jars is None) != (args.then_expect_slopes is None):
         raise SystemExit('--then-server-jars and --then-expect-slopes go together')
     expect_config = args.expect_config if args.expect_config is not None else args.expect_slopes
+    missing_materials = set(args.expect_registry_missing.split(',')) if args.expect_registry_missing else set()
+    if any(not re.fullmatch(r'dynamicterrain:layered_[a-z0-9_]+', m) for m in missing_materials):
+        raise SystemExit('--expect-registry-missing requires exact dynamicterrain:layered_* ids')
 
     work = ROOT / f'join-check-{args.scenario}'
     server_dir, client_dir = work / 'server', work / 'client'
@@ -266,6 +300,33 @@ def main(argv):
             processes.append(process)
             return process
 
+        def wait_server_ready(server, server_log, label):
+            deadline = time.monotonic() + 420
+            done_at = None
+            while time.monotonic() < deadline:
+                text = server_log.read_text(errors='replace')
+                if 'LAYERED_JOIN_PROBE_SERVER_READY' in text:
+                    return text
+                if server.poll() is not None:
+                    raise JoinCheckError(f'{label}: server exited before readiness')
+                if 'Done (' in text:
+                    done_at = done_at or time.monotonic()
+                    if time.monotonic() - done_at > 60:
+                        raise JoinCheckError(f'{label}: server never built the probe test cell')
+                time.sleep(1)
+            raise JoinCheckError(f'{label}: server startup timeout')
+
+        if args.seed_world_with_old:
+            seed_log = work / 'server-gradle-old-world.log'
+            seed = start('runServer', seed_log, server_dir, [old_jar])
+            if 'LAYERED_JOIN_PROBE_OLD_SENTINEL_CREATED' not in wait_server_ready(seed, seed_log, 'old-world seed'):
+                raise JoinCheckError('old server did not create the layered sentinel')
+            stop(processes)
+            processes.clear()
+            if not (server_dir / LEVEL / 'level.dat').is_file() or not list((server_dir / LEVEL / 'region').glob('*.mca')):
+                raise JoinCheckError('old server did not save a real world')
+            (server_dir / 'joinprobe-require-old-world').touch()
+
         summaries = []
         for phase, (server_jars, expect_slopes, expect_refused) in enumerate(phases, start=1):
             server_log = work / f'server-gradle-{phase}.log'
@@ -275,23 +336,9 @@ def main(argv):
                 if stale.exists():
                     stale.unlink()
             server = start('runServer', server_log, server_dir, server_jars)
-            # The probe builds its test cell on ServerStartedEvent, just after the server logs
-            # "Done (", so wait for its own marker rather than racing the "Done" line.
-            deadline = time.monotonic() + 420
-            done_at = None
-            while time.monotonic() < deadline:
-                text = server_log.read_text(errors='replace')
-                if 'LAYERED_JOIN_PROBE_SERVER_READY' in text:
-                    break
-                if server.poll() is not None:
-                    raise JoinCheckError(f'phase {phase}: server exited before readiness')
-                if 'Done (' in text:
-                    done_at = done_at or time.monotonic()
-                    if time.monotonic() - done_at > 60:
-                        raise JoinCheckError(f'phase {phase}: server never built the probe test cell')
-                time.sleep(1)
-            else:
-                raise JoinCheckError(f'phase {phase}: server startup timeout')
+            startup_text = wait_server_ready(server, server_log, f'phase {phase}')
+            if args.seed_world_with_old and 'LAYERED_JOIN_PROBE_OLD_SENTINEL_PRESERVED' not in startup_text:
+                raise JoinCheckError(f'phase {phase}: old-world layered sentinel did not survive upgrade')
 
             client = start('runClient', client_log, client_dir, client_jars, '-PprobeConnect=127.0.0.1:25565')
             failure_file = client_dir / 'joinprobe-client-failure.txt'
@@ -319,7 +366,11 @@ def main(argv):
             server_latest = server_dir / 'logs' / 'latest.log'
             server_text = server_latest.read_text(errors='replace') if server_latest.exists() else ''
             try:
-                if expect_refused:
+                if missing_materials and phase == 1:
+                    if client.returncode != 0:
+                        raise JoinCheckError(f'client exited abnormally ({client.returncode})')
+                    summary = evaluate_registry_refusal(report, records, server_text, file_value, expect_config, missing_materials)
+                elif expect_refused:
                     summary = evaluate_refusal(report, server_text, file_value, expect_config)
                 else:
                     if report.get('refused'):
@@ -328,6 +379,7 @@ def main(argv):
                                        expect_config=expect_config)
             except JoinCheckError as failure:
                 raise JoinCheckError(f'phase {phase}: {failure}') from failure
+            summary['old_world_preserved'] = args.seed_world_with_old
             summary['phase'] = phase
             summary['config_file'] = str(config_file.relative_to(server_dir))
             summary['server_jars'] = [jar.name for jar in server_jars]

@@ -4,7 +4,7 @@ Run: python3 -m unittest discover -s tools/client-smoke -p 'test_join_check.py'
 """
 import unittest
 
-from join_check import REFUSAL_LOG_MARKER, REFUSAL_MESSAGE, JoinCheckError, config_value, evaluate, evaluate_refusal
+from join_check import REFUSAL_LOG_MARKER, REFUSAL_MESSAGE, JoinCheckError, config_value, evaluate, evaluate_refusal, evaluate_registry_refusal, REGISTRY_REFUSAL_MESSAGE
 
 SLOPED = '0.00000,0.00000,0.00000,1.00000,0.58333,1.00000'
 FLAT = '0.00000,0.00000,0.00000,1.00000,0.25000,1.00000'
@@ -116,6 +116,38 @@ class RefusalTest(unittest.TestCase):
         report = {'refused': True, 'join': 2, 'samples': [{'join': 1}], 'texts': [REFUSAL_MESSAGE]}
         with self.assertRaisesRegex(JoinCheckError, 'reached the world'):
             evaluate_refusal(report, self.LOG, False, False)
+
+
+class RegistryRefusalTest(unittest.TestCase):
+    MATERIALS={'dynamicterrain:layered_sculk','dynamicterrain:layered_glowstone'}
+    KEYS=', '.join(f'ResourceKey[minecraft:{kind} / {material}]' for kind in ('block','item') for material in ('dynamicterrain:layered_glowstone','dynamicterrain:layered_sculk'))
+    LOG='[Server thread/INFO]: Dev lost connection: Disconnected'
+    REPORT={'refused':True,'join':1,'samples':[],'texts':['Connection Lost',REGISTRY_REFUSAL_MESSAGE+' '+KEYS,'Back to Server List']}
+
+    def test_exact_registry_keys_and_clean_early_refusal_pass(self):
+        self.assertTrue(evaluate_registry_refusal(self.REPORT,[],self.LOG,True,True,self.MATERIALS)['registry_refused'])
+
+    def test_missing_or_unexpected_keys_fail(self):
+        for keys in (self.KEYS.split(', ')[0], self.KEYS+', ResourceKey[minecraft:block / other:unknown]'):
+            with self.assertRaisesRegex(JoinCheckError,'keys differ'):
+                evaluate_registry_refusal(dict(self.REPORT,texts=[REGISTRY_REFUSAL_MESSAGE+' '+keys]),[],self.LOG,True,True,self.MATERIALS)
+
+    def test_generic_disconnect_is_not_a_registry_refusal(self):
+        with self.assertRaisesRegex(JoinCheckError,'not the NeoForge'):
+            evaluate_registry_refusal(dict(self.REPORT,texts=['Timed out']),[],self.LOG,True,True,self.MATERIALS)
+
+    def test_successful_login_or_reconnect_refusal_fails(self):
+        for report,records in ((dict(self.REPORT,samples=[{'join':1}]),[]),(self.REPORT,[{'login':1}])):
+            with self.assertRaisesRegex(JoinCheckError,'successful login'):
+                evaluate_registry_refusal(report,records,self.LOG,True,True,self.MATERIALS)
+        with self.assertRaisesRegex(JoinCheckError,'first-login'):
+            evaluate_registry_refusal(dict(self.REPORT,join=2),[],self.LOG,True,True,self.MATERIALS)
+
+    def test_changed_config_and_missing_server_disconnect_fail(self):
+        with self.assertRaisesRegex(JoinCheckError,'config changed'):
+            evaluate_registry_refusal(self.REPORT,[],self.LOG,False,True,self.MATERIALS)
+        with self.assertRaisesRegex(JoinCheckError,'clean early disconnect'):
+            evaluate_registry_refusal(self.REPORT,[],'',True,True,self.MATERIALS)
 
 
 class ConfigValueTest(unittest.TestCase):
