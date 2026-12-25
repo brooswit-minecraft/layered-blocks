@@ -77,6 +77,10 @@ public final class AcceptanceServer {
         // beside them because covered nylium decays to it.
         slopeSides(level, 10, Blocks.NETHERRACK, LayeredSlopesMod.LAYERED_CRIMSON_NYLIUM.get());
         slopeSides(level, -9, Blocks.NETHERRACK, LayeredSlopesMod.LAYERED_WARPED_NYLIUM.get());
+        slopeSides(level, 15, Blocks.POLISHED_BLACKSTONE_BRICKS,
+                LayeredSlopesMod.LAYERED_POLISHED_BLACKSTONE_BRICKS.get());
+        slopeSides(level, -14, Blocks.CRACKED_POLISHED_BLACKSTONE_BRICKS,
+                LayeredSlopesMod.LAYERED_CRACKED_POLISHED_BLACKSTONE_BRICKS.get());
         // Behind the camera, model check only: grass has two side passes, and a 16-layer side looks the
         // same in the flat model whether its strip belongs to the top edge or not.
         leaning(level, new BlockPos(1, 102, -3), LayeredSlopesMod.LAYERED_GRASS.get(), 8, Anchor.FLOOR);

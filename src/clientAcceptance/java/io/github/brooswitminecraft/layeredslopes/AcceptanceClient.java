@@ -124,6 +124,10 @@ public final class AcceptanceClient {
             checked += sides(mc, "crimson nylium ceiling", new BlockPos(10 + x, 103, 5), Hold.LOWER_EDGE, wrong);
             checked += sides(mc, "warped nylium floor", new BlockPos(-9 + x, 102, 5), Hold.UPPER_EDGE, wrong);
             checked += sides(mc, "warped nylium ceiling", new BlockPos(-9 + x, 103, 5), Hold.LOWER_EDGE, wrong);
+            checked += sides(mc, "polished blackstone brick floor", new BlockPos(15 + x, 102, 5), Hold.BLOCK, wrong);
+            checked += sides(mc, "polished blackstone brick ceiling", new BlockPos(15 + x, 103, 5), Hold.BLOCK, wrong);
+            checked += sides(mc, "cracked polished blackstone brick floor", new BlockPos(-14 + x, 102, 5), Hold.BLOCK, wrong);
+            checked += sides(mc, "cracked polished blackstone brick ceiling", new BlockPos(-14 + x, 103, 5), Hold.BLOCK, wrong);
         }
         checked += sides(mc, "grass floor", new BlockPos(1, 102, -3), Hold.UPPER_EDGE, wrong);
         checked += sides(mc, "16-layer podzol floor", new BlockPos(4, 102, -3), Hold.UPPER_EDGE, wrong);
@@ -134,8 +138,8 @@ public final class AcceptanceClient {
         checked += sides(mc, "low crimson nylium ceiling", new BlockPos(-3, 102, -7), Hold.LOWER_EDGE, wrong);
         checked += sides(mc, "low warped nylium ceiling", new BlockPos(-7, 102, -7), Hold.LOWER_EDGE, wrong);
         for (String line : wrong) LayeredSlopesMod.LOGGER.error("LAYERED_SLOPE_SIDE_WRONG {}", line);
-        // 24 cells with four sides of four corners each; grass draws every side twice.
-        if (checked != 24 * 16 + 16) throw new IllegalStateException("Unexpected number of side corners: " + checked);
+        // 32 cells with four sides of four corners each; grass draws every side twice.
+        if (checked != 32 * 16 + 16) throw new IllegalStateException("Unexpected number of side corners: " + checked);
         if (!wrong.isEmpty()) {
             throw new IllegalStateException(wrong.size() + " of " + checked
                     + " slope side corners show the wrong texture row, first: " + wrong.getFirst());
