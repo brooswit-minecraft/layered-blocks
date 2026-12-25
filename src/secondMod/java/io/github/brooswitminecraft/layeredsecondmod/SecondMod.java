@@ -20,6 +20,8 @@ public final class SecondMod {
             BLOCKS.registerSimpleBlock("ash_block", BlockBehaviour.Properties.ofFullCopy(Blocks.GRAVEL));
     public static final DeferredBlock<LayeredAshBlock> LAYERED_ASH = BLOCKS.registerBlock("layered_ash",
             LayeredAshBlock::new, BlockBehaviour.Properties.ofFullCopy(Blocks.GRAVEL).noOcclusion());
+    public static final DeferredBlock<LayeredAshSideBlock> LAYERED_ASH_SIDE = BLOCKS.registerBlock("layered_ash_side",
+            properties -> new LayeredAshSideBlock(LAYERED_ASH, properties), BlockBehaviour.Properties.ofFullCopy(Blocks.GRAVEL).noOcclusion());
 
     static {
         ITEMS.registerSimpleBlockItem(ASH_BLOCK);

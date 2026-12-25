@@ -10,7 +10,8 @@ Ships the layered floor/ceiling block family, extracted from
 (formerly Dynamic Terrain)
 (MINECRAFT-499): `LayeredBlock`/`LayeredGrassBlock` (43 vanilla materials
 plus layered grass), `LayerMath` (pure 1/16-layer arithmetic) and `Anchor`
-(floor/ceiling). Covers normal block placement/stacking, block states,
+(floor/ceiling). `LayeredSideBlock` adds layers on walls for dirt, glowstone
+and slime. Covers normal block placement/stacking, block states,
 shapes/collision, drops, client rendering and grass/snow/pathfinding
 behavior. Grading tools, manual smoothing/terrain editing, world
 generation, erosion/cave-ins and driving-surface physics are **not** part
