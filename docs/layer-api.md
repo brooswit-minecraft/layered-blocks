@@ -51,16 +51,19 @@ so go by the answer of the call that moves it.
 
 A call looks at its cells again after every neighbor has reacted, and says `true` only if they hold the
 block, layers and anchor it asked for. Blocks may still change their other properties, as grass does when
-the snow on it falls. If a block of any mod turned the change into something else, the cells are put back
-as they were:
+the snow on it falls. Otherwise it says `false` and gives all its cells, both of them for a move, the
+states they had when the call began:
 
-- Whatever else happened to those cells in the meantime is overwritten.
-- A block that changes even what is put back keeps its own result. The answer is still `false`, and the
-  server log has a warning.
+- It doesn't matter who changed them. If a block reacts to the target by editing the source directly, that
+  edit is undone as well, whether the target took its layer or refused it. A block that edits those cells
+  itself during a call must not hand out or spend material for it; one that uses these calls is safe.
+- A block that keeps changing what is put back ends up with its own result. The answer is still `false`,
+  and the server log has a warning.
 - While a call runs, every other call on its cells answers `false`, the `can...` ones too. So a block that
   reacts to its neighbor by taking a layer gets none out of a change that may yet be undone. Try again
   later, from a scheduled tick for example.
-- From inside a neighbor update, a call returns before the neighbors of its cells have reacted.
+- From inside a neighbor update, a call returns before the neighbors of its cells have reacted. What they
+  do to the cells then comes after the answer.
 
 Every other property is kept, and an ordinary block passes on the ones both blocks have, such as
 `snowy`. Adding never spills into the next cell; when a stack is full, call again for the cell above it
