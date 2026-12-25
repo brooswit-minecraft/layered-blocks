@@ -110,25 +110,32 @@ public final class AcceptanceClient {
 
     /**
      * Reads the side quads the real client draws and checks which texture row each corner shows: one block
-     * of height is always 16 rows, the texture is never upside down, and it lines up with full blocks.
-     * Podzol and grass keep their top strip along the sloped edge of a floor layer.
+     * of height is always 16 rows, and the texture is held where the flat layer holds it (see Hold).
      */
     private static void verifySlopeSides(Minecraft mc) {
         List<String> wrong = new ArrayList<>();
         int checked = 0;
         for (int x : new int[] {1, 3}) {
-            checked += sides(mc, "podzol floor", new BlockPos(x, 102, 5), true, wrong);
-            checked += sides(mc, "podzol ceiling", new BlockPos(x, 103, 5), false, wrong);
-            checked += sides(mc, "stone brick floor", new BlockPos(5 + x, 102, 5), false, wrong);
-            checked += sides(mc, "stone brick ceiling", new BlockPos(5 + x, 103, 5), false, wrong);
+            checked += sides(mc, "podzol floor", new BlockPos(x, 102, 5), Hold.UPPER_EDGE, wrong);
+            checked += sides(mc, "podzol ceiling", new BlockPos(x, 103, 5), Hold.BLOCK, wrong);
+            checked += sides(mc, "stone brick floor", new BlockPos(5 + x, 102, 5), Hold.BLOCK, wrong);
+            checked += sides(mc, "stone brick ceiling", new BlockPos(5 + x, 103, 5), Hold.BLOCK, wrong);
+            checked += sides(mc, "crimson nylium floor", new BlockPos(10 + x, 102, 5), Hold.UPPER_EDGE, wrong);
+            checked += sides(mc, "crimson nylium ceiling", new BlockPos(10 + x, 103, 5), Hold.LOWER_EDGE, wrong);
+            checked += sides(mc, "warped nylium floor", new BlockPos(-9 + x, 102, 5), Hold.UPPER_EDGE, wrong);
+            checked += sides(mc, "warped nylium ceiling", new BlockPos(-9 + x, 103, 5), Hold.LOWER_EDGE, wrong);
         }
-        checked += sides(mc, "grass floor", new BlockPos(1, 102, -3), true, wrong);
-        checked += sides(mc, "16-layer podzol floor", new BlockPos(4, 102, -3), true, wrong);
-        checked += sides(mc, "16-layer stone brick floor", new BlockPos(7, 102, -3), false, wrong);
-        checked += sides(mc, "low stone brick floor", new BlockPos(-2, 102, 4), false, wrong);
+        checked += sides(mc, "grass floor", new BlockPos(1, 102, -3), Hold.UPPER_EDGE, wrong);
+        checked += sides(mc, "16-layer podzol floor", new BlockPos(4, 102, -3), Hold.UPPER_EDGE, wrong);
+        checked += sides(mc, "16-layer stone brick floor", new BlockPos(7, 102, -3), Hold.BLOCK, wrong);
+        checked += sides(mc, "16-layer crimson nylium ceiling", new BlockPos(1, 102, -7), Hold.LOWER_EDGE, wrong);
+        checked += sides(mc, "16-layer warped nylium ceiling", new BlockPos(4, 102, -7), Hold.LOWER_EDGE, wrong);
+        checked += sides(mc, "low stone brick floor", new BlockPos(-2, 102, 4), Hold.BLOCK, wrong);
+        checked += sides(mc, "low crimson nylium ceiling", new BlockPos(-3, 102, -7), Hold.LOWER_EDGE, wrong);
+        checked += sides(mc, "low warped nylium ceiling", new BlockPos(-7, 102, -7), Hold.LOWER_EDGE, wrong);
         for (String line : wrong) LayeredSlopesMod.LOGGER.error("LAYERED_SLOPE_SIDE_WRONG {}", line);
-        // 12 cells with four sides of four corners each; grass draws every side twice.
-        if (checked != 12 * 16 + 16) throw new IllegalStateException("Unexpected number of side corners: " + checked);
+        // 24 cells with four sides of four corners each; grass draws every side twice.
+        if (checked != 24 * 16 + 16) throw new IllegalStateException("Unexpected number of side corners: " + checked);
         if (!wrong.isEmpty()) {
             throw new IllegalStateException(wrong.size() + " of " + checked
                     + " slope side corners show the wrong texture row, first: " + wrong.getFirst());
@@ -136,7 +143,17 @@ public final class AcceptanceClient {
         LayeredSlopesMod.LOGGER.info("LAYERED_SLOPE_SIDES_PASS corners={}", checked);
     }
 
-    private static int sides(Minecraft mc, String name, BlockPos pos, boolean stripFollowsSlope, List<String> wrong) {
+    /** Where a material's side texture is held, and so which way up it runs. */
+    private enum Hold {
+        /** Lined up with full blocks: the top row at the top of the block. */
+        BLOCK,
+        /** The strip in the top row stays on the layer's upper edge: podzol, grass and nylium floors. */
+        UPPER_EDGE,
+        /** Turned over, the strip in the top row stays on the layer's lower edge: nylium ceilings. */
+        LOWER_EDGE
+    }
+
+    private static int sides(Minecraft mc, String name, BlockPos pos, Hold hold, List<String> wrong) {
         var state = mc.level.getBlockState(pos);
         if (!(state.getBlock() instanceof LayeredBlock)) {
             throw new IllegalStateException("Missing " + name + " at " + pos + ": " + state);
@@ -152,16 +169,22 @@ public final class AcceptanceClient {
                     float y = value(vertices, i, IQuadTransformer.POSITION + 1);
                     float row = 16 * (value(vertices, i, IQuadTransformer.UV0 + 1) - sprite.getV0())
                             / (sprite.getV1() - sprite.getV0());
-                    // The upper end of the side's edge directly above or below this corner.
+                    // The two ends of the side's upright edge through this corner.
                     float top = y;
+                    float bottom = y;
                     for (int j = 0; j < 4; j++) {
                         if (value(vertices, j, IQuadTransformer.POSITION) == value(vertices, i, IQuadTransformer.POSITION)
                                 && value(vertices, j, IQuadTransformer.POSITION + 2)
                                         == value(vertices, i, IQuadTransformer.POSITION + 2)) {
                             top = Math.max(top, value(vertices, j, IQuadTransformer.POSITION + 1));
+                            bottom = Math.min(bottom, value(vertices, j, IQuadTransformer.POSITION + 1));
                         }
                     }
-                    float expected = 16 * ((stripFollowsSlope ? top : 1f) - y);
+                    float expected = 16 * switch (hold) {
+                        case BLOCK -> 1f - y;
+                        case UPPER_EDGE -> top - y;
+                        case LOWER_EDGE -> y - bottom;
+                    };
                     if (Math.abs(row - expected) > 0.05f) {
                         wrong.add(name + " at " + pos.toShortString() + " " + direction + ": height " + 16 * y
                                 + " shows row " + row + ", expected " + expected);

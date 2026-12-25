@@ -73,11 +73,17 @@ public final class AcceptanceServer {
     private static void prepareSlopeSides(ServerLevel level) {
         slopeSides(level, 0, Blocks.PODZOL, LayeredSlopesMod.LAYERED_PODZOL.get());
         slopeSides(level, 5, Blocks.STONE_BRICKS, LayeredSlopesMod.LAYERED_STONE_BRICKS.get());
+        // Nylium ceiling layers carry their side texture turned over, nylium at the lower edge. Netherrack
+        // beside them because covered nylium decays to it.
+        slopeSides(level, 10, Blocks.NETHERRACK, LayeredSlopesMod.LAYERED_CRIMSON_NYLIUM.get());
+        slopeSides(level, -9, Blocks.NETHERRACK, LayeredSlopesMod.LAYERED_WARPED_NYLIUM.get());
         // Behind the camera, model check only: grass has two side passes, and a 16-layer side looks the
         // same in the flat model whether its strip belongs to the top edge or not.
-        leaning(level, new BlockPos(1, 102, -3), LayeredSlopesMod.LAYERED_GRASS.get(), 8);
-        leaning(level, new BlockPos(4, 102, -3), LayeredSlopesMod.LAYERED_PODZOL.get(), 16);
-        leaning(level, new BlockPos(7, 102, -3), LayeredSlopesMod.LAYERED_STONE_BRICKS.get(), 16);
+        leaning(level, new BlockPos(1, 102, -3), LayeredSlopesMod.LAYERED_GRASS.get(), 8, Anchor.FLOOR);
+        leaning(level, new BlockPos(4, 102, -3), LayeredSlopesMod.LAYERED_PODZOL.get(), 16, Anchor.FLOOR);
+        leaning(level, new BlockPos(7, 102, -3), LayeredSlopesMod.LAYERED_STONE_BRICKS.get(), 16, Anchor.FLOOR);
+        leaning(level, new BlockPos(1, 102, -7), LayeredSlopesMod.LAYERED_CRIMSON_NYLIUM.get(), 16, Anchor.CEILING);
+        leaning(level, new BlockPos(4, 102, -7), LayeredSlopesMod.LAYERED_WARPED_NYLIUM.get(), 16, Anchor.CEILING);
         // Ceiling layers next to a floor layer decide nothing about its corners, so this one keeps its own
         // height all round: the only open side that is lower than a whole block along its full width.
         for (int x = -3; x <= -1; x++) {
@@ -87,6 +93,24 @@ public final class AcceptanceServer {
                 level.setBlock(pos.above(), Blocks.STONE.defaultBlockState(), 3);
                 level.setBlock(pos, layers(LayeredSlopesMod.LAYERED_STONE_BRICKS.get(), 4,
                         x == -2 && z == 4 ? Anchor.FLOOR : Anchor.CEILING), 3);
+            }
+        }
+        lowCeiling(level, new BlockPos(-3, 102, -7), LayeredSlopesMod.LAYERED_CRIMSON_NYLIUM.get());
+        lowCeiling(level, new BlockPos(-7, 102, -7), LayeredSlopesMod.LAYERED_WARPED_NYLIUM.get());
+    }
+
+    /** The same for a ceiling layer: floor layers all round it. Nothing below, or nylium would decay. */
+    private static void lowCeiling(ServerLevel level, BlockPos center, Block layered) {
+        for (int dx = -1; dx <= 1; dx++) {
+            for (int dz = -1; dz <= 1; dz++) {
+                BlockPos pos = center.offset(dx, 0, dz);
+                level.setBlock(pos.above(), Blocks.STONE.defaultBlockState(), 3);
+                if (dx == 0 && dz == 0) {
+                    level.setBlock(pos, layers(layered, 4, Anchor.CEILING), 3);
+                } else {
+                    level.setBlock(pos.below(), Blocks.STONE.defaultBlockState(), 3);
+                    level.setBlock(pos, layers(LayeredSlopesMod.LAYERED_STONE_BRICKS.get(), 4, Anchor.FLOOR), 3);
+                }
             }
         }
     }
@@ -106,11 +130,11 @@ public final class AcceptanceServer {
         }
     }
 
-    /** One floor layer with a full block to its west and open air on its other sides. */
-    private static void leaning(ServerLevel level, BlockPos pos, Block layered, int layers) {
-        level.setBlock(pos.below(), Blocks.STONE.defaultBlockState(), 3);
+    /** One supported layer with a full block to its west and open air on its other sides. */
+    private static void leaning(ServerLevel level, BlockPos pos, Block layered, int layers, Anchor anchor) {
+        level.setBlock(anchor == Anchor.FLOOR ? pos.below() : pos.above(), Blocks.STONE.defaultBlockState(), 3);
         level.setBlock(pos.west(), Blocks.STONE.defaultBlockState(), 3);
-        level.setBlock(pos, layers(layered, layers, Anchor.FLOOR), 3);
+        level.setBlock(pos, layers(layered, layers, anchor), 3);
     }
 
     private static BlockState layers(Block layered, int layers, Anchor anchor) {
