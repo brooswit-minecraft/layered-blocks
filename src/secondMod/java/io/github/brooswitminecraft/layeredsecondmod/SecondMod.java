@@ -8,7 +8,6 @@ import net.minecraft.core.registries.Registries;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockBehaviour;
-import net.neoforged.bus.api.EventPriority;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.fml.common.Mod;
 import net.neoforged.neoforge.registries.DeferredBlock;
@@ -39,7 +38,8 @@ public final class SecondMod {
     static boolean lookedUpEarly;
 
     public SecondMod(IEventBus modBus) {
-        modBus.addListener(EventPriority.HIGHEST, SecondMod::lookUpTooEarly);
+        // Before the registers below, so it runs after Layered Blocks' blocks and before this mod's.
+        modBus.addListener(SecondMod::lookUpTooEarly);
         BLOCKS.register(modBus);
         ITEMS.register(modBus);
     }
