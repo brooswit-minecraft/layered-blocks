@@ -135,8 +135,9 @@ jobs:
   # installed on the server. This boots a
   # real dedicated server and a real client (Xvfb) that joins over the network, disconnects and
   # reconnects, and checks that the client's rendered geometry and collision shape at a sloped test
-  # cell agree with the server's collision shape both times. Current and older (v0.7.0) Layered
-  # Blocks clients; fresh installs and an existing install that already says true (in config/ and
+  # cell agree with the server's collision shape both times. Current and registry-compatible
+  # v0.9.0 clients must join; historical v0.7.0 must refuse exactly the added registry keys.
+  # Fresh installs and an existing install that already says true (in config/ and
   # in a per-world serverconfig/ override). The add-on
   # scenarios (fresh and existing default-false worlds with the add-on, older clients refused,
   # uninstall, add-on client on a base server) run in brooswit-minecraft/layered-block-slopes' CI
@@ -151,6 +152,10 @@ jobs:
           - scenario: base-fresh-new-client
             client: build/libs/layeredslopes-0.0.0.jar
             expect: "false"
+          - scenario: base-fresh-compatible-client
+            client: build/join-check-cache/layeredslopes-0.9.0.jar
+            expect: "false"
+            compatible_client: true
           - scenario: base-fresh-old-client
             client: old
             expect: "false"
@@ -160,6 +165,13 @@ jobs:
             expect: "true"
             server_config: "true"
             seed_old_world: "true"
+          - scenario: legacy-true-compatible-client
+            client: build/join-check-cache/layeredslopes-0.9.0.jar
+            expect: "true"
+            server_config: "true"
+            server_config_location: world
+            seed_old_world: "true"
+            compatible_client: true
           - scenario: legacy-true-old-client
             client: old
             expect: "true"
@@ -180,6 +192,13 @@ jobs:
         run: python3 -m unittest discover -s tools/client-smoke -p 'test_join_check.py'
       - name: Build this branch's Layered Blocks jar
         run: ./gradlew :jar --no-daemon
+      - name: Download the exact registry-compatible v0.9.0 client
+        if: matrix.compatible_client == true
+        run: |
+          mkdir -p build/join-check-cache
+          curl --fail --location --retry 3 --output build/join-check-cache/layeredslopes-0.9.0.jar \
+            https://github.com/brooswit-minecraft/layered-blocks/releases/download/v0.9.0/layeredslopes-0.9.0.jar
+          echo "75610cbd6e512fccdc5adf6d6423db4cbbdf5c7d33e9b1870cea838556fb215a1a2b7c88203dd5634cef4790eb64bad8a2e4996a94b54fa4a2f34b4f5b4ffcdf  build/join-check-cache/layeredslopes-0.9.0.jar" | sha512sum --check
       - name: Dedicated server join and reconnect (${{ matrix.scenario }})
         env:
           LIBGL_ALWAYS_SOFTWARE: '1'
