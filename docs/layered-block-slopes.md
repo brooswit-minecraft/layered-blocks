@@ -100,15 +100,25 @@ LayeredBlockSlopes.registerActivation("yourmodid");
   expect a refusal (the client's disconnect screen and the server's log line), and restart the
   server on the same world with different jars (to remove the add-on). The probe mod is a
   standalone CI-only build in `tools/client-smoke/join-probe/`. Scenarios here:
-  - `base-fresh-new-client`, `base-fresh-old-client`: Layered Blocks only, current and v0.7.0
-    clients: file created `false`, flat everywhere.
-  - `legacy-true-new-client` (`true` in `config/`) and `legacy-true-old-client` (`true` in a
-    per-world override): sloped everywhere, file still `true`.
+  - `base-fresh-new-client`: current client joins/reconnects; file created `false`, flat everywhere.
+  - `legacy-true-new-client` (`true` in `config/`): a real v0.7.0 server first creates and saves a world
+    with an old layered-block sentinel; the current server must preserve that state and accept both
+    current-client joins, with matching slopes and the file still `true`.
+  - `base-fresh-old-client` and `legacy-true-old-client` (the latter also opens a real old world
+    and checks its sentinel and per-world config): the registry-additive release explicitly expects
+    the old v0.7.0 client to be refused at configuration, with exactly the ten unknown block/item
+    keys for the five added materials, no successful login, and unchanged config. Neither timeout
+    nor any other rejection passes. Update both server and clients to the matching registry.
+
+  Subsequent registry-preserving releases should also test successful join/reconnect with the latest
+  released client that has this registry (pin its official JAR/hash after release). Keep the old
+  incompatible registry rejection as a separate negative case, not a blanket expectation for all
+  old clients.
 
   The add-on repo runs the same script with the add-on: fresh install with current clients (with
   and without the add-on); an existing world whose file says `false` (sloped, file unchanged); a
-  v0.7.0 client refused where the add-on alone turns slopes on, and admitted and sloped where the
-  key is `true`; removing the add-on from a world (sloped, then flat after restart, file unchanged);
+  v0.7.0 client historically refused where the add-on alone turns slopes on, and admitted and sloped where the
+  key is `true` on a registry-compatible server (a newer additive registry refuses it earlier); removing the add-on from a world (sloped, then flat after restart, file unchanged);
   and a client with the add-on on a base-only server (flat).
 
 ## Not the add-on: the historical prototype

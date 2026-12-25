@@ -53,6 +53,19 @@ public final class ProbeServer {
         }
         level.setBlock(cell, LayeredSlopesMod.LAYERED_DIRT.get().defaultBlockState().setValue(LayeredBlock.LAYERS, 4), 3);
         level.setBlock(cell.east(), Blocks.STONE.defaultBlockState(), 3);
+        // The old-world migration fixture is intentionally outside the cleared render test pad.
+        BlockPos sentinel = cell.offset(6,0,0);
+        BlockState expected = LayeredSlopesMod.LAYERED_DIRT.get().defaultBlockState().setValue(LayeredBlock.LAYERS,7);
+        if (Files.exists(Path.of("joinprobe-require-old-world"))) {
+            if (!level.getBlockState(sentinel).equals(expected) || !level.getBlockState(sentinel.below()).is(Blocks.STONE)) {
+                throw new IllegalStateException("old-world layered sentinel was lost or changed on upgrade: " + level.getBlockState(sentinel));
+            }
+            LOGGER.info("LAYERED_JOIN_PROBE_OLD_SENTINEL_PRESERVED");
+        } else {
+            level.setBlock(sentinel.below(),Blocks.STONE.defaultBlockState(),3);
+            level.setBlock(sentinel,expected,3);
+            LOGGER.info("LAYERED_JOIN_PROBE_OLD_SENTINEL_CREATED");
+        }
         level.setDefaultSpawnPos(cell.west(2), 0.0F);
         LOGGER.info("LAYERED_JOIN_PROBE_SERVER_READY");
     }

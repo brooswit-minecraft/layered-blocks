@@ -154,15 +154,19 @@ jobs:
           - scenario: base-fresh-old-client
             client: old
             expect: "false"
+            registry_missing: "dynamicterrain:layered_sculk,dynamicterrain:layered_warped_nylium,dynamicterrain:layered_crimson_nylium,dynamicterrain:layered_glowstone,dynamicterrain:layered_bedrock"
           - scenario: legacy-true-new-client
             client: build/libs/layeredslopes-0.0.0.jar
             expect: "true"
             server_config: "true"
+            seed_old_world: "true"
           - scenario: legacy-true-old-client
             client: old
             expect: "true"
             server_config: "true"
             server_config_location: world
+            seed_old_world: "true"
+            registry_missing: "dynamicterrain:layered_sculk,dynamicterrain:layered_warped_nylium,dynamicterrain:layered_crimson_nylium,dynamicterrain:layered_glowstone,dynamicterrain:layered_bedrock"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v5
@@ -187,6 +191,8 @@ jobs:
           if [ -n "${{ matrix.server_config_location }}" ]; then
             args+=(--server-config-location "${{ matrix.server_config_location }}")
           fi
+          if [ -n "${{ matrix.registry_missing }}" ]; then args+=(--expect-registry-missing "${{ matrix.registry_missing }}"); fi
+          if [ "${{ matrix.seed_old_world }}" = "true" ]; then args+=(--seed-world-with-old); fi
           xvfb-run -a -s '-screen 0 1280x720x24' python3 tools/client-smoke/join_check.py "${args[@]}"
       - name: Preserve join check evidence
         if: always()
