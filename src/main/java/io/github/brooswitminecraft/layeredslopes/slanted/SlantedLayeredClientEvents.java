@@ -13,6 +13,7 @@ import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.client.event.ModelEvent;
 
+import io.github.brooswitminecraft.layeredslopes.LayerMath;
 import io.github.brooswitminecraft.layeredslopes.LayeredBlock;
 import io.github.brooswitminecraft.layeredslopes.LayeredSlopesMod;
 
@@ -40,7 +41,10 @@ public final class SlantedLayeredClientEvents {
                 ModelResourceLocation key = BlockModelShaper.stateToModelLocation(state);
                 BakedModel existing = models.get(key);
                 if (existing != null && !(existing instanceof SlantedLayeredBakedModel)) {
-                    models.put(key, new SlantedLayeredBakedModel(existing));
+                    BakedModel nearlyFull = state.getValue(LayeredBlock.LAYERS) < LayerMath.MAX_LAYERS ? null
+                            : models.get(BlockModelShaper.stateToModelLocation(
+                                    state.setValue(LayeredBlock.LAYERS, LayerMath.MAX_LAYERS - 1)));
+                    models.put(key, new SlantedLayeredBakedModel(existing, nearlyFull));
                 }
             }
         }

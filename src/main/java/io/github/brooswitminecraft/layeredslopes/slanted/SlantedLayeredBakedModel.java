@@ -15,11 +15,13 @@ import net.minecraft.util.RandomSource;
 import net.minecraft.world.level.BlockAndTintGetter;
 import net.minecraft.world.level.block.state.BlockState;
 import net.neoforged.neoforge.client.model.BakedModelWrapper;
+import net.neoforged.neoforge.client.model.IQuadTransformer;
 import net.neoforged.neoforge.common.util.TriState;
 import net.neoforged.neoforge.client.model.data.ModelData;
 import net.neoforged.neoforge.client.model.pipeline.QuadBakingVertexConsumer;
 
 import io.github.brooswitminecraft.layeredslopes.Anchor;
+import io.github.brooswitminecraft.layeredslopes.LayerMath;
 import io.github.brooswitminecraft.layeredslopes.LayeredBlock;
 import io.github.brooswitminecraft.layeredslopes.slanted.SlantedLayeredGeometry.Corner;
 import io.github.brooswitminecraft.layeredslopes.slanted.CapLighting.Normal;
@@ -77,8 +79,16 @@ import io.github.brooswitminecraft.layeredslopes.slanted.CapLighting.Normal;
  * missed the same way again.
  */
 public final class SlantedLayeredBakedModel extends BakedModelWrapper<BakedModel> {
-    public SlantedLayeredBakedModel(BakedModel original) {
+    @Nullable
+    private final BakedModel nearlyFull;
+
+    /**
+     * @param nearlyFull for a 16-layer state, the same block's 15-layer model: a side that fills the
+     *                   whole block does not show whether its texture belongs to the top edge
+     */
+    public SlantedLayeredBakedModel(BakedModel original, @Nullable BakedModel nearlyFull) {
         super(original);
+        this.nearlyFull = nearlyFull;
     }
 
     @Override
@@ -334,8 +344,13 @@ public final class SlantedLayeredBakedModel extends BakedModelWrapper<BakedModel
      * BOTH passes at the new ramp geometry instead of only the first one found.
      */
     private List<BakedQuad> referenceQuads(BlockState state, RandomSource rand, Direction direction) {
+        return referenceQuads(originalModel, state, rand, direction);
+    }
+
+    private static List<BakedQuad> referenceQuads(BakedModel model, BlockState state, RandomSource rand,
+            Direction direction) {
         List<BakedQuad> matches = new ArrayList<>();
-        for (BakedQuad quad : originalModel.getQuads(state, direction, rand)) {
+        for (BakedQuad quad : model.getQuads(state, direction, rand)) {
             if (quad.getDirection() == direction) {
                 matches.add(quad);
             }
@@ -343,7 +358,7 @@ public final class SlantedLayeredBakedModel extends BakedModelWrapper<BakedModel
         if (!matches.isEmpty()) {
             return matches;
         }
-        for (BakedQuad quad : originalModel.getQuads(state, null, rand)) {
+        for (BakedQuad quad : model.getQuads(state, null, rand)) {
             if (quad.getDirection() == direction) {
                 matches.add(quad);
             }
@@ -494,12 +509,19 @@ public final class SlantedLayeredBakedModel extends BakedModelWrapper<BakedModel
 
         List<BakedQuad> references = referenceQuads(state, rand, direction);
         if (references.isEmpty()) {
-            return List.of(sideQuad(originalModel.getParticleIcon(), -1, direction, nx, nz,
+            return List.of(sideQuad(originalModel.getParticleIcon(), SideTexture.BLOCK, -1, direction, nx, nz,
                     leftX, leftZ, leftY, rightX, rightZ, rightY, flatY, ceiling));
         }
+        List<BakedQuad> textured = nearlyFull == null ? references : referenceQuads(nearlyFull,
+                state.setValue(LayeredBlock.LAYERS, LayerMath.MAX_LAYERS - 1), rand, direction);
+        if (textured.size() != references.size()) {
+            textured = references;
+        }
         List<BakedQuad> quads = new ArrayList<>(references.size());
-        for (BakedQuad reference : references) {
-            quads.add(sideQuad(reference.getSprite(), reference.getTintIndex(), direction, nx, nz,
+        for (int i = 0; i < references.size(); i++) {
+            BakedQuad reference = references.get(i);
+            quads.add(sideQuad(reference.getSprite(), sideTexture(textured.get(i), ceiling),
+                    reference.getTintIndex(), direction, nx, nz,
                     leftX, leftZ, leftY, rightX, rightZ, rightY, flatY, ceiling));
         }
         return quads;
@@ -522,8 +544,12 @@ public final class SlantedLayeredBakedModel extends BakedModelWrapper<BakedModel
      * 4-vertex sequence (not just swapping two of them) flips the sign of BOTH triangles this
      * quad's buffer triangulates into ({0,1,2} and {0,2,3}), the same reversal trick
      * {@code clockwiseVertexOrder} already relies on.
+     *
+     * <p>Texture positions come from {@link SideTexture}, never from which corner of the quad this is:
+     * always giving the flat edge the bottom row and the sloped edge the top row put ceiling sides upside
+     * down, squeezed the whole texture into a low side, and skewed a triangular side on one hand only.
      */
-    private static BakedQuad sideQuad(TextureAtlasSprite sprite, int tintIndex, Direction direction, float nx, float nz,
+    private static BakedQuad sideQuad(TextureAtlasSprite sprite, SideTexture texture, int tintIndex, Direction direction, float nx, float nz,
             float leftX, float leftZ, float leftY, float rightX, float rightZ, float rightY, float flatY, boolean ceiling) {
         QuadBakingVertexConsumer consumer = new QuadBakingVertexConsumer();
         consumer.setDirection(direction);
@@ -532,16 +558,42 @@ public final class SlantedLayeredBakedModel extends BakedModelWrapper<BakedModel
         consumer.setShade(true);
         consumer.setHasAmbientOcclusion(false);
         float[][] vertices = {
-            {leftX, flatY, leftZ, 0f, 1f},
-            {rightX, flatY, rightZ, 1f, 1f},
-            {rightX, rightY, rightZ, 1f, 0f},
-            {leftX, leftY, leftZ, 0f, 0f},
+            {leftX, flatY, leftZ, 0f, texture.v(flatY, leftY)},
+            {rightX, flatY, rightZ, 1f, texture.v(flatY, rightY)},
+            {rightX, rightY, rightZ, 1f, texture.v(rightY, rightY)},
+            {leftX, leftY, leftZ, 0f, texture.v(leftY, leftY)},
         };
         for (int i = 0; i < vertices.length; i++) {
             float[] v = vertices[ceiling ? vertices.length - 1 - i : i];
             vertex(consumer, sprite, v[0], v[1], v[2], v[3], v[4], nx, 0f, nz);
         }
         return consumer.bakeQuad();
+    }
+
+    /** How a flat model's side quad holds its texture, from the texture positions at its two ends. */
+    private static SideTexture sideTexture(BakedQuad flat, boolean ceiling) {
+        int[] vertices = flat.getVertices();
+        float lowY = Float.POSITIVE_INFINITY;
+        float highY = Float.NEGATIVE_INFINITY;
+        float lowV = 1f;
+        float highV = 0f;
+        for (int offset = 0; offset < 4 * IQuadTransformer.STRIDE; offset += IQuadTransformer.STRIDE) {
+            float y = Float.intBitsToFloat(vertices[offset + IQuadTransformer.POSITION + 1]);
+            float v = Float.intBitsToFloat(vertices[offset + IQuadTransformer.UV0 + 1]);
+            if (y < lowY) {
+                lowY = y;
+                lowV = v;
+            }
+            if (y > highY) {
+                highY = y;
+                highV = v;
+            }
+        }
+        TextureAtlasSprite sprite = flat.getSprite();
+        float span = sprite.getV1() - sprite.getV0();
+        float low = (lowV - sprite.getV0()) / span;
+        float high = (highV - sprite.getV0()) / span;
+        return ceiling ? SideTexture.of(high, low, true) : SideTexture.of(low, high, false);
     }
 
     private static void vertex(QuadBakingVertexConsumer consumer, TextureAtlasSprite sprite,
