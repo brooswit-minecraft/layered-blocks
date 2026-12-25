@@ -138,6 +138,8 @@ public class LayeredSlopesMod {
     public static final DeferredBlock<LayeredBlock> LAYERED_NETHER_BRICKS = registerLayered("layered_nether_bricks", Blocks.NETHER_BRICKS);
     public static final DeferredBlock<LayeredBlock> LAYERED_RED_NETHER_BRICKS = registerLayered("layered_red_nether_bricks", Blocks.RED_NETHER_BRICKS);
     public static final DeferredBlock<LayeredBlock> LAYERED_CRACKED_NETHER_BRICKS = registerLayered("layered_cracked_nether_bricks", Blocks.CRACKED_NETHER_BRICKS);
+    public static final DeferredBlock<LayeredBlock> LAYERED_POLISHED_BLACKSTONE_BRICKS = registerLayered("layered_polished_blackstone_bricks", Blocks.POLISHED_BLACKSTONE_BRICKS);
+    public static final DeferredBlock<LayeredBlock> LAYERED_CRACKED_POLISHED_BLACKSTONE_BRICKS = registerLayered("layered_cracked_polished_blackstone_bricks", Blocks.CRACKED_POLISHED_BLACKSTONE_BRICKS);
 
     public static final DeferredBlock<LayeredBlock> LAYERED_GRASS = BLOCKS.registerBlock("layered_grass",
             LayeredGrassBlock::new, BlockBehaviour.Properties.ofFullCopy(Blocks.GRASS_BLOCK).noOcclusion());
@@ -213,7 +215,9 @@ public class LayeredSlopesMod {
             ITEMS.registerSimpleBlockItem(LAYERED_CRACKED_DEEPSLATE_TILES),
             ITEMS.registerSimpleBlockItem(LAYERED_NETHER_BRICKS),
             ITEMS.registerSimpleBlockItem(LAYERED_RED_NETHER_BRICKS),
-            ITEMS.registerSimpleBlockItem(LAYERED_CRACKED_NETHER_BRICKS));
+            ITEMS.registerSimpleBlockItem(LAYERED_CRACKED_NETHER_BRICKS),
+            ITEMS.registerSimpleBlockItem(LAYERED_POLISHED_BLACKSTONE_BRICKS),
+            ITEMS.registerSimpleBlockItem(LAYERED_CRACKED_POLISHED_BLACKSTONE_BRICKS));
 
     /**
      * Every material registered here is backed by {@link GravityLayeredBlock}

@@ -84,6 +84,8 @@ MATERIALS = {
     "layered_nether_bricks": ("Layered Nether Bricks", "minecraft:block/nether_bricks", "pickaxe"),
     "layered_red_nether_bricks": ("Layered Red Nether Bricks", "minecraft:block/red_nether_bricks", "pickaxe"),
     "layered_cracked_nether_bricks": ("Layered Cracked Nether Bricks", "minecraft:block/cracked_nether_bricks", "pickaxe"),
+    "layered_polished_blackstone_bricks": ("Layered Polished Blackstone Bricks", "minecraft:block/polished_blackstone_bricks", "pickaxe"),
+    "layered_cracked_polished_blackstone_bricks": ("Layered Cracked Polished Blackstone Bricks", "minecraft:block/cracked_polished_blackstone_bricks", "pickaxe"),
     # Smooth Basalt, unlike rough Basalt, uses one uniform texture on every face in vanilla.
     "layered_smooth_basalt": ("Layered Smooth Basalt", "minecraft:block/smooth_basalt", "pickaxe"),
 }
