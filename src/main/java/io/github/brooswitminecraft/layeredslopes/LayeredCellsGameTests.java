@@ -27,10 +27,12 @@ public final class LayeredCellsGameTests {
         everyMaterialHasItsOrdinaryBlock(helper);
         for (Anchor anchor : Anchor.values()) {
             support(level, pos, anchor);
-            LayeredBlock glowstone = LayeredSlopesMod.LAYERED_GLOWSTONE.get();
-            drains(helper, level, pos, glowstone, anchor, Blocks.GLOWSTONE.defaultBlockState(), 16);
-            fills(helper, level, pos, glowstone, anchor);
-            drains(helper, level, pos, glowstone, anchor, level.getBlockState(pos), 16);
+            for (Block full : new Block[] {Blocks.GLOWSTONE, Blocks.SLIME_BLOCK}) {
+                LayeredBlock layered = LayeredMaterials.formOf(full.defaultBlockState()).orElseThrow().block();
+                drains(helper, level, pos, layered, anchor, full.defaultBlockState(), 16);
+                fills(helper, level, pos, layered, anchor);
+                drains(helper, level, pos, layered, anchor, level.getBlockState(pos), 16);
+            }
         }
         support(level, pos, Anchor.FLOOR);
         // Dirt path is one sixteenth lower than a full block, so it only holds fifteen layers.

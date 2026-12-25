@@ -25,7 +25,7 @@ class RuntimeEvidenceError(ValueError):
     """The GameTest log cannot prove a complete, non-trivial run."""
 
 
-EXPECTED_REQUIRED_TEST_COUNT = 13  # +1 LayeredCellsGameTests; before it, +1 actual snow/powder seam and hazard GameTest.
+EXPECTED_REQUIRED_TEST_COUNT = 15  # +2 LayeredSlimeGameTests; before them, +1 LayeredCellsGameTests; before it, +1 actual snow/powder seam and hazard GameTest.
 # Layered Block Slopes: +1 for
 # LayeredBlockSlopesGameTests (base alone stays flat; the add-on's CI covers the activated case).
 # Previously 9: MINECRAFT-635 (John, comment 58667; self-review 58669): a

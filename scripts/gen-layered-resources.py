@@ -10,7 +10,7 @@ from pathlib import Path
 
 MOD = "dynamicterrain"
 MAX_LAYERS = 16
-# block name -> (display name, texture, tool)
+# block name -> (display name, texture, tool, None where vanilla names none)
 MATERIALS = {
     "layered_dirt": ("Layered Dirt", "minecraft:block/dirt", "shovel"),
     "layered_dirt_path": ("Layered Dirt Path", "minecraft:block/dirt_path_top", "shovel"),
@@ -86,11 +86,13 @@ MATERIALS = {
     "layered_cracked_nether_bricks": ("Layered Cracked Nether Bricks", "minecraft:block/cracked_nether_bricks", "pickaxe"),
     "layered_polished_blackstone_bricks": ("Layered Polished Blackstone Bricks", "minecraft:block/polished_blackstone_bricks", "pickaxe"),
     "layered_cracked_polished_blackstone_bricks": ("Layered Cracked Polished Blackstone Bricks", "minecraft:block/cracked_polished_blackstone_bricks", "pickaxe"),
+    # The outer cube only: vanilla slime's smaller cube inside it has no counterpart in a layer.
+    "layered_slime_block": ("Layered Slime Block", "minecraft:block/slime_block", None),
     # Smooth Basalt, unlike rough Basalt, uses one uniform texture on every face in vanilla.
     "layered_smooth_basalt": ("Layered Smooth Basalt", "minecraft:block/smooth_basalt", "pickaxe"),
 }
 # Materials whose texture has transparency render translucent.
-TRANSLUCENT = {"layered_ice"}
+TRANSLUCENT = {"layered_ice", "layered_slime_block"}
 # Materials with a grain/axis direction in vanilla: top+bottom use one texture, the four
 # sides use another (unlike the single-texture cube every other MATERIALS entry gets).
 AXIS_TEXTURED = {

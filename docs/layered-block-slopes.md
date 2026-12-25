@@ -110,7 +110,7 @@ LayeredBlockSlopes.registerActivation("yourmodid");
     keys for the materials added since, no successful login, and unchanged config. Neither timeout
     nor any other rejection passes. Update both server and clients to the matching registry.
   - `base-fresh-previous-client` and `legacy-true-previous-client`: the same refusal for a v0.9.0
-    client, with exactly the four keys for the two polished blackstone brick materials.
+    client, with exactly the six keys for the two polished blackstone brick materials and the slime layers.
 
   Subsequent registry-preserving releases should also test successful join/reconnect with the latest
   released client that has this registry (pin its official JAR/hash after release). Keep the old

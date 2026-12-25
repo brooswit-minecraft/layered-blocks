@@ -314,6 +314,7 @@ public final class LayeredBlockGameTests {
             LayeredSlopesMod.LAYERED_MOSSY_COBBLESTONE.get(),
             LayeredSlopesMod.LAYERED_POLISHED_BLACKSTONE_BRICKS.get(),
             LayeredSlopesMod.LAYERED_CRACKED_POLISHED_BLACKSTONE_BRICKS.get(),
+            LayeredSlopesMod.LAYERED_SLIME_BLOCK.get(),
         };
         CreativeModeTab naturalBlocks = BuiltInRegistries.CREATIVE_MODE_TAB.getOrThrow(CreativeModeTabs.NATURAL_BLOCKS);
         naturalBlocks.buildContents(new CreativeModeTab.ItemDisplayParameters(

@@ -22,6 +22,8 @@ ASSETS = ROOT / "src/main/resources/assets/dynamicterrain"
 DATA = ROOT / "src/main/resources/data/minecraft/tags/block/mineable"
 LAYERED_FORM = ROOT / "src/main/resources/data/layeredslopes/data_maps/block/layered_form.json"
 MAX_LAYERS = 16
+# Vanilla slime has no preferred tool and breaks at once by hand.
+NO_TOOL = {"layered_slime_block"}
 # Soil whose vanilla block looks different on top, at the sides and below. Painting its top texture on
 # every face still loads fine, so only this check notices it. {material: (up, sides, down)}
 FACE_TEXTURES = {
@@ -35,7 +37,8 @@ def registered_material_names(java_text):
     # own block class; still a real material with the same resource-generation contract.
     if re.search(r'BLOCKS\.registerBlock\("layered_grass"', java_text):
         names.add("layered_grass")
-    for name in ("layered_sculk", "layered_warped_nylium", "layered_crimson_nylium", "layered_glowstone", "layered_bedrock"):
+    for name in ("layered_sculk", "layered_warped_nylium", "layered_crimson_nylium", "layered_glowstone", "layered_bedrock",
+                 "layered_slime_block"):
         if re.search(r'BLOCKS\.registerBlock\("' + name + r'"', java_text):
             names.add(name)
     if not names:
@@ -116,7 +119,9 @@ def check_mineable_tags(names, errors):
     for tag_file in DATA.glob("*.json"):
         values = json.loads(tag_file.read_text())["values"]
         tagged.update(v.removeprefix("dynamicterrain:") for v in values if v.startswith("dynamicterrain:"))
-    for name in sorted(names):
+    for name in sorted(names & NO_TOOL & tagged):
+        errors.append(f"{name}: has a mineable tag, but its vanilla block has none")
+    for name in sorted(names - NO_TOOL):
         if name not in tagged:
             errors.append(f"{name}: not present in any src/main/resources/data/minecraft/tags/block/mineable/*.json tag "
                           "(it will still mine by hand, just without a declared preferred tool)")
@@ -137,7 +142,7 @@ def main():
         for error in errors:
             print(f"  - {error}")
         raise SystemExit(1)
-    print(f"OK: all {len(names)} registered layered materials have matching resources, a mineable tag and an ordinary block.")
+    print(f"OK: all {len(names)} registered layered materials have matching resources, tool tags and an ordinary block.")
 
 
 if __name__ == "__main__":
