@@ -7,6 +7,7 @@ Usage: python3 scripts/gen-layered-resources.py
 """
 import json
 from pathlib import Path
+from gen_leaf_litter_textures import SPECIES as LITTER_SPECIES, write_textures
 
 MOD = "dynamicterrain"
 MAX_LAYERS = 16
@@ -112,6 +113,11 @@ FULL_BLOCKS = {
     "layered_grass": "minecraft:grass_block",
 }
 # Ordinary blocks worth fewer than 16 layers: vanilla dirt path is one sixteenth lower than a full block.
+# Layer-only piles: explicitly excluded from the ordinary full-block conversion map.
+LEAF_LITTER = {f"layered_{species}_leaf_litter": (f"{species.replace('_',' ').title()} Leaf Litter",
+    f"{MOD}:block/leaf_litter/{species}_top", f"{MOD}:block/leaf_litter/{species}_side", "shovel")
+    for species in LITTER_SPECIES}
+
 FULL_LAYERS = {
     "layered_dirt_path": 15,
 }
@@ -296,7 +302,7 @@ for name in SIDES:
             variants[f"layers={n},support={support}"] = {"model": f"{MOD}:block/{model}", **({"y": 90 * turn} if turn else {})}
     write(root / "blockstates" / f"{name}_side.json", {"variants": variants})
 
-for name, (display, top_texture, side_texture, tool) in AXIS_TEXTURED.items():
+for name, (display, top_texture, side_texture, tool) in {**AXIS_TEXTURED, **LEAF_LITTER}.items():
     variants = {}
     for ceiling in (False, True):
         anchor = "ceiling" if ceiling else "floor"
@@ -313,7 +319,7 @@ for tool in ("shovel", "pickaxe", "hoe"):
     names = ([n for n, spec in MATERIALS.items() if spec[2] == tool]
              + [f"{n}_side" for n in SIDES if MATERIALS[n][2] == tool]
              + [n for n, spec in GRASS.items() if spec[1] == tool]
-             + [n for n, spec in AXIS_TEXTURED.items() if spec[3] == tool])
+             + [n for n, spec in {**AXIS_TEXTURED, **LEAF_LITTER}.items() if spec[3] == tool])
     if names:
         write(data / f"minecraft/tags/block/mineable/{tool}.json", {"values": [f"{MOD}:{n}" for n in sorted(names)]})
 
@@ -322,3 +328,9 @@ for name in (*MATERIALS, *GRASS, *AXIS_TEXTURED):
     full = FULL_BLOCKS.get(name, "minecraft:" + name.removeprefix("layered_"))
     forms[full] = {"block": f"{MOD}:{name}", "layers": FULL_LAYERS[name]} if name in FULL_LAYERS else f"{MOD}:{name}"
 write(data / "layeredslopes/data_maps/block/layered_form.json", {"values": dict(sorted(forms.items()))})
+
+# Separate decay product data map; never map living leaves into layered_form.json.
+write(data / "layeredslopes/data_maps/block/leaf_litter.json", {"values": {
+    f"minecraft:{species}_leaves": f"{MOD}:layered_{species}_leaf_litter" for species in LITTER_SPECIES
+}})
+write_textures(root)
