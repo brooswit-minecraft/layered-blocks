@@ -5,7 +5,8 @@ import unittest
 from pathlib import Path
 
 from check_layered_resources import (ASSETS, FACE_TEXTURES, MOD_JAVA, check_face_textures, check_sides, face_texture_errors,
-                                     full_blocks, layered_form_errors, registered_material_names, registered_sides)
+                                     full_blocks, layered_form_errors, registered_material_names, registered_sides,
+                                     registered_litter_names, leaf_litter_errors, LEAF_LITTER_FORM, LAYERED_FORM)
 
 SAMPLE_JAVA = """
 public static final DeferredBlock<LayeredBlock> LAYERED_STONE = registerLayered("layered_stone", Blocks.STONE);
@@ -109,6 +110,41 @@ class SidesTest(unittest.TestCase):
             errors = []
             check_sides(self.SIDES, errors, assets)
         self.assertEqual(len(errors), 6, errors)
+
+
+class LeafLitterTest(unittest.TestCase):
+    def test_ten_species_are_explicit_layer_only_materials(self):
+        java=MOD_JAVA.read_text()
+        names=registered_litter_names(java)
+        self.assertEqual(len(names),10)
+        self.assertTrue(names <= registered_material_names(java))
+        self.assertFalse(names & set(full_blocks(java)))
+        values=json.loads(LEAF_LITTER_FORM.read_text())["values"]
+        ordinary=json.loads(LAYERED_FORM.read_text())["values"]
+        self.assertEqual(leaf_litter_errors(java,values,ordinary),[])
+        self.assertEqual(len(set(values.values())),10)
+
+    def test_missing_species_or_canopy_conversion_is_rejected(self):
+        java=MOD_JAVA.read_text()
+        values=json.loads(LEAF_LITTER_FORM.read_text())["values"]
+        ordinary=json.loads(LAYERED_FORM.read_text())["values"]
+        target=values.pop("minecraft:oak_leaves")
+        ordinary["minecraft:oak_leaves"]=target
+        errors=leaf_litter_errors(java,values,ordinary)
+        self.assertEqual(len(errors),2, errors)
+
+    def test_original_top_and_side_textures_are_unique_and_reproducible(self):
+        from gen_leaf_litter_textures import SPECIES, texture
+        files=[]
+        for name in SPECIES:
+            for side in (False,True):
+                face="side" if side else "top"
+                actual=(ASSETS/"textures/block/leaf_litter"/f"{name}_{face}.png").read_bytes()
+                self.assertEqual(actual,texture(name,side))
+                self.assertEqual(actual[:8],b"\x89PNG\r\n\x1a\n")
+                self.assertEqual(actual[16:24],b"\0\0\0\x10\0\0\0\x10")
+                files.append(actual)
+        self.assertEqual(len(set(files)),20)
 
 
 if __name__ == "__main__":

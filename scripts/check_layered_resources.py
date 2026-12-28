@@ -21,6 +21,7 @@ MOD_JAVA = ROOT / "src/main/java/io/github/brooswitminecraft/layeredslopes/Layer
 ASSETS = ROOT / "src/main/resources/assets/dynamicterrain"
 DATA = ROOT / "src/main/resources/data/minecraft/tags/block/mineable"
 LAYERED_FORM = ROOT / "src/main/resources/data/layeredslopes/data_maps/block/layered_form.json"
+LEAF_LITTER_FORM = ROOT / "src/main/resources/data/layeredslopes/data_maps/block/leaf_litter.json"
 MAX_LAYERS = 16
 # Vanilla slime has no preferred tool and breaks at once by hand.
 NO_TOOL = {"layered_slime_block"}
@@ -41,9 +42,47 @@ def registered_material_names(java_text):
                  "layered_slime_block"):
         if re.search(r'BLOCKS\.registerBlock\("' + name + r'"', java_text):
             names.add(name)
+    names.update(registered_litter_names(java_text))
     if not names:
         raise SystemExit("found no registerLayered(...) calls -- regex is stale, or the file moved")
     return names
+
+
+def registered_litter_names(java_text):
+    return set(re.findall(r'registerLeafLitter\("([a-z0-9_]+)"', java_text))
+
+
+def leaf_litter_errors(java_text, values, ordinary_values, assets=ASSETS):
+    """Species-specific layer-only piles use their own map, never living canopy conversion."""
+    names=registered_litter_names(java_text)
+    expected={f"minecraft:{name.removeprefix('layered_').removesuffix('_leaf_litter')}_leaves":
+              f"dynamicterrain:{name}" for name in names}
+    errors=[]
+    if values!=expected:
+        errors.append("leaf_litter.json does not map each registered species exactly once")
+    for source, target in expected.items():
+        if source in ordinary_values or target in {v if isinstance(v,str) else v["block"] for v in ordinary_values.values()}:
+            errors.append(f"{source}: litter must not be an ordinary canopy/full block form")
+        species=source.removeprefix("minecraft:").removesuffix("_leaves")
+        for face in ("top","side"):
+            texture=assets/"textures/block/leaf_litter"/f"{species}_{face}.png"
+            if not texture.is_file() or texture.read_bytes()[:8]!=b"\x89PNG\r\n\x1a\n":
+                errors.append(f"{species}: missing original {face} PNG")
+        name=target.removeprefix("dynamicterrain:")
+        for anchor in ("floor","ceiling"):
+            for n in range(1,MAX_LAYERS+1):
+                path=assets/"models/block"/f"{name}_{anchor}_{n}.json"
+                if not path.is_file():continue
+                model=json.loads(path.read_text())
+                want_top=f"dynamicterrain:block/leaf_litter/{species}_top"
+                want_side=f"dynamicterrain:block/leaf_litter/{species}_side"
+                if model.get("textures",{}).get("top")!=want_top or model.get("textures",{}).get("side")!=want_side:
+                    errors.append(f"{name}: wrong species texture on {anchor} {n}")
+                elem=model["elements"][0]
+                lo,hi=(0,n) if anchor=="floor" else (16-n,16)
+                if elem["from"]!=[0,lo,0] or elem["to"]!=[16,hi,16]:
+                    errors.append(f"{name}: wrong {anchor} geometry for {n}")
+    return errors
 
 
 def full_blocks(java_text):
@@ -173,13 +212,15 @@ def main():
     sides = registered_sides(java_text)
     check_sides(sides, errors)
     check_mineable_tags(names | set(sides), errors, NO_TOOL | {side for side, material in sides.items() if material in NO_TOOL})
-    errors += layered_form_errors(java_text, json.loads(LAYERED_FORM.read_text())["values"])
+    ordinary=json.loads(LAYERED_FORM.read_text())["values"]
+    errors += layered_form_errors(java_text, ordinary)
+    errors += leaf_litter_errors(java_text,json.loads(LEAF_LITTER_FORM.read_text())["values"],ordinary)
     if errors:
         print(f"FAIL: {len(errors)} resource/registry mismatch(es) across {len(names)} registered materials:")
         for error in errors:
             print(f"  - {error}")
         raise SystemExit(1)
-    print(f"OK: all {len(names)} registered layered materials have matching resources, tool tags and an ordinary block, "
+    print(f"OK: all {len(names)} registered layered materials have matching resources, tool tags and their ordinary-block or decay-only map, "
           f"and so do the wall forms of {len(sides)}.")
 
 

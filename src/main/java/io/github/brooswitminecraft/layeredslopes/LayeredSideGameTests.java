@@ -644,7 +644,7 @@ public final class LayeredSideGameTests {
 
     @GameTest(template = "flat_platform")
     public static void wallFormsLeaveEveryOldStateAsItWas(GameTestHelper helper) {
-        int old = 0;
+        int old = 0, litter = 0;
         for (var holder : LayeredSlopesMod.BLOCKS.getEntries()) {
             Block block = holder.get();
             String name = holder.getId().toString();
@@ -661,7 +661,13 @@ public final class LayeredSideGameTests {
                 }
                 continue;
             }
-            old++;
+            if (block instanceof LeafLitterBlock leaf) {
+                litter++;
+                helper.assertTrue(LayeredMaterials.sideOf(leaf).isEmpty()
+                        && LayeredMaterials.fullBlockOf(leaf).isEmpty(), name + " has an unintended wall/full form");
+            } else {
+                old++;
+            }
             String extra = block == LayeredSlopesMod.LAYERED_GRASS.get() ? "snowy" : block instanceof LayeredSnowBlock ? "migrated" : null;
             helper.assertTrue(properties.equals(extra == null ? Set.of("layers", "anchor") : Set.of("layers", "anchor", extra))
                     && block.getStateDefinition().getPossibleStates().size() == (extra == null ? 32 : 64), name + " has " + properties);
@@ -674,6 +680,7 @@ public final class LayeredSideGameTests {
             }
         }
         helper.assertTrue(old == 74, "expected the 74 materials of before, found " + old);
+        helper.assertTrue(litter == 10, "expected ten layer-only species, found " + litter);
         helper.succeed();
     }
 

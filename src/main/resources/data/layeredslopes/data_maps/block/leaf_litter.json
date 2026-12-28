@@ -1,0 +1,14 @@
+{
+  "values": {
+    "minecraft:oak_leaves": "dynamicterrain:layered_oak_leaf_litter",
+    "minecraft:spruce_leaves": "dynamicterrain:layered_spruce_leaf_litter",
+    "minecraft:birch_leaves": "dynamicterrain:layered_birch_leaf_litter",
+    "minecraft:jungle_leaves": "dynamicterrain:layered_jungle_leaf_litter",
+    "minecraft:acacia_leaves": "dynamicterrain:layered_acacia_leaf_litter",
+    "minecraft:dark_oak_leaves": "dynamicterrain:layered_dark_oak_leaf_litter",
+    "minecraft:mangrove_leaves": "dynamicterrain:layered_mangrove_leaf_litter",
+    "minecraft:cherry_leaves": "dynamicterrain:layered_cherry_leaf_litter",
+    "minecraft:azalea_leaves": "dynamicterrain:layered_azalea_leaf_litter",
+    "minecraft:flowering_azalea_leaves": "dynamicterrain:layered_flowering_azalea_leaf_litter"
+  }
+}

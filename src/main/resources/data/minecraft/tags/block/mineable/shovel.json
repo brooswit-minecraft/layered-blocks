@@ -1,19 +1,29 @@
 {
   "values": [
+    "dynamicterrain:layered_acacia_leaf_litter",
+    "dynamicterrain:layered_azalea_leaf_litter",
+    "dynamicterrain:layered_birch_leaf_litter",
+    "dynamicterrain:layered_cherry_leaf_litter",
     "dynamicterrain:layered_clay",
     "dynamicterrain:layered_coarse_dirt",
+    "dynamicterrain:layered_dark_oak_leaf_litter",
     "dynamicterrain:layered_dirt",
     "dynamicterrain:layered_dirt_path",
     "dynamicterrain:layered_dirt_side",
+    "dynamicterrain:layered_flowering_azalea_leaf_litter",
     "dynamicterrain:layered_grass",
     "dynamicterrain:layered_gravel",
+    "dynamicterrain:layered_jungle_leaf_litter",
+    "dynamicterrain:layered_mangrove_leaf_litter",
     "dynamicterrain:layered_mud",
     "dynamicterrain:layered_mycelium",
+    "dynamicterrain:layered_oak_leaf_litter",
     "dynamicterrain:layered_podzol",
     "dynamicterrain:layered_red_sand",
     "dynamicterrain:layered_sand",
     "dynamicterrain:layered_snow_block",
     "dynamicterrain:layered_soul_sand",
-    "dynamicterrain:layered_soul_soil"
+    "dynamicterrain:layered_soul_soil",
+    "dynamicterrain:layered_spruce_leaf_litter"
   ]
 }

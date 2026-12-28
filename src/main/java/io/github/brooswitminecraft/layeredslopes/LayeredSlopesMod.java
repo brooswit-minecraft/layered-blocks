@@ -12,6 +12,8 @@ import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.CreativeModeTabs;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.SoundType;
+import net.minecraft.world.level.material.MapColor;
 import net.minecraft.world.level.block.state.BlockBehaviour;
 import net.neoforged.bus.api.EventPriority;
 import net.neoforged.bus.api.IEventBus;
@@ -149,6 +151,19 @@ public class LayeredSlopesMod {
     public static final DeferredBlock<LayeredSlimeBlock> LAYERED_SLIME_BLOCK = BLOCKS.registerBlock("layered_slime_block",
             LayeredSlimeBlock::new, BlockBehaviour.Properties.ofFullCopy(Blocks.SLIME_BLOCK).noOcclusion());
 
+
+    // Leaf litter exists only as its own pile, never as a living leaf full-block conversion.
+    public static final DeferredBlock<LeafLitterBlock> LAYERED_OAK_LEAF_LITTER = registerLeafLitter("layered_oak_leaf_litter");
+    public static final DeferredBlock<LeafLitterBlock> LAYERED_SPRUCE_LEAF_LITTER = registerLeafLitter("layered_spruce_leaf_litter");
+    public static final DeferredBlock<LeafLitterBlock> LAYERED_BIRCH_LEAF_LITTER = registerLeafLitter("layered_birch_leaf_litter");
+    public static final DeferredBlock<LeafLitterBlock> LAYERED_JUNGLE_LEAF_LITTER = registerLeafLitter("layered_jungle_leaf_litter");
+    public static final DeferredBlock<LeafLitterBlock> LAYERED_ACACIA_LEAF_LITTER = registerLeafLitter("layered_acacia_leaf_litter");
+    public static final DeferredBlock<LeafLitterBlock> LAYERED_DARK_OAK_LEAF_LITTER = registerLeafLitter("layered_dark_oak_leaf_litter");
+    public static final DeferredBlock<LeafLitterBlock> LAYERED_MANGROVE_LEAF_LITTER = registerLeafLitter("layered_mangrove_leaf_litter");
+    public static final DeferredBlock<LeafLitterBlock> LAYERED_CHERRY_LEAF_LITTER = registerLeafLitter("layered_cherry_leaf_litter");
+    public static final DeferredBlock<LeafLitterBlock> LAYERED_AZALEA_LEAF_LITTER = registerLeafLitter("layered_azalea_leaf_litter");
+    public static final DeferredBlock<LeafLitterBlock> LAYERED_FLOWERING_AZALEA_LEAF_LITTER = registerLeafLitter("layered_flowering_azalea_leaf_litter");
+
     // The same materials on walls. No items: see LayeredSideBlock.
     public static final DeferredBlock<LayeredSideBlock> LAYERED_DIRT_SIDE = registerSide("layered_dirt_side",
             LayeredSideBlock::new, LAYERED_DIRT, BlockBehaviour.Properties.ofFullCopy(Blocks.DIRT));
@@ -232,7 +247,17 @@ public class LayeredSlopesMod {
             ITEMS.registerSimpleBlockItem(LAYERED_CRACKED_NETHER_BRICKS),
             ITEMS.registerSimpleBlockItem(LAYERED_POLISHED_BLACKSTONE_BRICKS),
             ITEMS.registerSimpleBlockItem(LAYERED_CRACKED_POLISHED_BLACKSTONE_BRICKS),
-            ITEMS.registerSimpleBlockItem(LAYERED_SLIME_BLOCK));
+            ITEMS.registerSimpleBlockItem(LAYERED_SLIME_BLOCK),
+            ITEMS.registerSimpleBlockItem(LAYERED_OAK_LEAF_LITTER),
+            ITEMS.registerSimpleBlockItem(LAYERED_SPRUCE_LEAF_LITTER),
+            ITEMS.registerSimpleBlockItem(LAYERED_BIRCH_LEAF_LITTER),
+            ITEMS.registerSimpleBlockItem(LAYERED_JUNGLE_LEAF_LITTER),
+            ITEMS.registerSimpleBlockItem(LAYERED_ACACIA_LEAF_LITTER),
+            ITEMS.registerSimpleBlockItem(LAYERED_DARK_OAK_LEAF_LITTER),
+            ITEMS.registerSimpleBlockItem(LAYERED_MANGROVE_LEAF_LITTER),
+            ITEMS.registerSimpleBlockItem(LAYERED_CHERRY_LEAF_LITTER),
+            ITEMS.registerSimpleBlockItem(LAYERED_AZALEA_LEAF_LITTER),
+            ITEMS.registerSimpleBlockItem(LAYERED_FLOWERING_AZALEA_LEAF_LITTER));
 
     /**
      * Every material registered here is backed by {@link GravityLayeredBlock}
@@ -245,6 +270,11 @@ public class LayeredSlopesMod {
     private static DeferredBlock<LayeredBlock> registerLayered(String name, Block base) {
         return BLOCKS.registerBlock(name, GravityLayeredBlock::new,
                 BlockBehaviour.Properties.ofFullCopy(base).noOcclusion());
+    }
+
+    private static DeferredBlock<LeafLitterBlock> registerLeafLitter(String name) {
+        return BLOCKS.registerBlock(name,LeafLitterBlock::new,BlockBehaviour.Properties.of()
+            .mapColor(MapColor.COLOR_BROWN).strength(0.2F).sound(SoundType.GRASS).noOcclusion().ignitedByLava());
     }
 
     private static <B extends LayeredSideBlock> DeferredBlock<B> registerSide(String name,
@@ -350,6 +380,7 @@ public class LayeredSlopesMod {
 
     private void registerDataMaps(RegisterDataMapTypesEvent event) {
         event.register(LayeredMaterials.LAYERED_FORM);
+        event.register(LeafLitterMaterials.LEAF_LITTER);
     }
 
     private void addCreative(BuildCreativeModeTabContentsEvent event) {

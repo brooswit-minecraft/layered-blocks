@@ -25,6 +25,7 @@ public final class LayeredCellsGameTests {
         ServerLevel level = helper.getLevel();
         BlockPos pos = helper.absolutePos(new BlockPos(1, 2, 1));
         everyMaterialHasItsOrdinaryBlock(helper);
+        speciesSpecificLeafLitter(helper,level,pos);
         for (Anchor anchor : Anchor.values()) {
             support(level, pos, anchor);
             for (Block full : new Block[] {Blocks.GLOWSTONE, Blocks.SLIME_BLOCK}) {
@@ -51,12 +52,52 @@ public final class LayeredCellsGameTests {
             if (!(holder.get() instanceof LayeredBlock layered)) {
                 continue;
             }
+            if (layered instanceof LeafLitterBlock) {
+                helper.assertTrue(LayeredMaterials.fullBlockOf(layered).isEmpty(), holder.getId() + " must not convert to living leaves");
+                continue;
+            }
             Block full = LayeredMaterials.fullBlockOf(layered).orElse(null);
             helper.assertTrue(full != null, holder.getId() + " names no ordinary block");
             LayeredForm form = LayeredMaterials.formOf(full.defaultBlockState()).orElseThrow();
             helper.assertTrue(form.block() == layered && form.layers() == (full == Blocks.DIRT_PATH ? 15 : 16),
                     BuiltInRegistries.BLOCK.getKey(full) + " must lead back to " + holder.getId() + ", got " + form);
         }
+    }
+
+    private static void speciesSpecificLeafLitter(GameTestHelper helper, ServerLevel level, BlockPos pos) {
+        Block[] leaves={Blocks.OAK_LEAVES,Blocks.SPRUCE_LEAVES,Blocks.BIRCH_LEAVES,Blocks.JUNGLE_LEAVES,
+            Blocks.ACACIA_LEAVES,Blocks.DARK_OAK_LEAVES,Blocks.MANGROVE_LEAVES,Blocks.CHERRY_LEAVES,
+            Blocks.AZALEA_LEAVES,Blocks.FLOWERING_AZALEA_LEAVES};
+        var unique=new java.util.HashSet<LayeredBlock>();
+        for(Block leaf:leaves) {
+            helper.assertTrue(LayeredMaterials.formOf(leaf.defaultBlockState()).isEmpty(),"living canopy is not a layer form");
+            LayeredBlock pile=LeafLitterMaterials.litterOf(leaf.defaultBlockState()).orElseThrow();
+            helper.assertTrue(pile instanceof LeafLitterBlock && unique.add(pile),"each leaf species needs its own pile");
+            String species=BuiltInRegistries.BLOCK.getKey(leaf).getPath().replace("_leaves","");
+            helper.assertTrue(BuiltInRegistries.BLOCK.getKey(pile).getPath().equals("layered_"+species+"_leaf_litter"),
+                "mismatched litter species");
+            for(Anchor anchor:Anchor.values()) {
+                support(level,pos,anchor);
+                helper.assertTrue(LayeredCells.addLayer(level,pos,pile,anchor),"initial litter placement refused");
+                for(LayeredBlock other:unique) if(other!=pile) {
+                    helper.assertFalse(LayeredCells.addLayer(level,pos,other,anchor),"mixed species changed a partial pile");
+                    helper.assertFalse(LayeredCells.takeLayer(level,pos,other),"other species drained a pile");
+                }
+                helper.assertTrue(level.getBlockState(pos).is(pile)&&level.getBlockState(pos).getValue(LayeredBlock.LAYERS)==1,
+                    "refused mixed species changed the first layer");
+                helper.assertTrue(LayeredCells.takeLayer(level,pos,pile),"first layer not removable");
+                fills(helper,level,pos,pile,anchor);
+                for(int layers=1;layers<=16;layers++) {
+                    var state=pile.defaultBlockState().setValue(LayeredBlock.ANCHOR,anchor).setValue(LayeredBlock.LAYERS,layers);
+                    var drops=state.getDrops(new net.minecraft.world.level.storage.loot.LootParams.Builder(level));
+                    helper.assertTrue(drops.size()==1&&drops.getFirst().is(pile.asItem())&&drops.getFirst().getCount()==layers,
+                        "leaf litter must drop identical species and exact layer count");
+                }
+                drains(helper,level,pos,pile,anchor,level.getBlockState(pos),16);
+            }
+        }
+        helper.assertTrue(LeafLitterMaterials.litterOf(Blocks.STONE.defaultBlockState()).isEmpty(),"nonleaf mapped to litter");
+        clearAround(level,pos);
     }
 
     /** Something below for a floor stack; something above and nothing below for a ceiling stack. */
