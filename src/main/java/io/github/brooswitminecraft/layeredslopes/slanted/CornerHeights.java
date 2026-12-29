@@ -300,6 +300,14 @@ public final class CornerHeights {
      * neighbors anchored the same way as {@code self} (see class doc).
      */
     public static Corners sample(BlockGetter level, BlockPos pos, BlockState self) {
+        var metrics = LayeredShapeMetrics.instance();
+        var measurement = metrics.beginCorner();
+        Corners corners = sampleUnmeasured(level,pos,self);
+        metrics.finishCorner(measurement);
+        return corners;
+    }
+
+    private static Corners sampleUnmeasured(BlockGetter level, BlockPos pos, BlockState self) {
         Anchor anchor = self.getValue(LayeredBlock.ANCHOR);
         if (anchor == Anchor.FLOOR && self.getBlock() instanceof LayeredSnowBlock)
             return sampleSnowFloor(level, pos, self);
