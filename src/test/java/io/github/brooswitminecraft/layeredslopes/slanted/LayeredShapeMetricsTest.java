@@ -40,6 +40,33 @@ class LayeredShapeMetricsTest {
         assertTrue(Api.values.get(LayeredShapeMetrics.CORNER_MS)>=0);
         assertEquals(3,Api.checks);
     }
+    @Test void allocationReadInitializationAndFinishAreOutsideElapsedTime() {
+        var time=new AtomicLong();
+        var bytes=new AtomicLong();
+        var recorded=new LinkedHashMap<String,Double>();
+        LayeredShapeMetrics.Port port=new LayeredShapeMetrics.Port() {
+            public boolean enabled(){return true;}
+            public void record(String name,double value){recorded.put(name,value);}
+        };
+        // Simulate 50ms overhead per allocation-counter read, without sleeping.
+        var m=new LayeredShapeMetrics(port,()->{
+            time.addAndGet(50_000_000L);
+            return bytes.get();
+        },time::get);
+        for(int i=1;i<LayeredShapeMetrics.COLD_EVERY;i++)assertNull(m.beginCold());
+        var start=m.beginCold();assertNotNull(start);
+        time.addAndGet(2_000_000L);bytes.addAndGet(100);
+        m.finishCold(start,3,10);
+        assertEquals(2.0,recorded.get(LayeredShapeMetrics.COLD_MS));
+        assertEquals(100.0,recorded.get(LayeredShapeMetrics.COLD_BYTES));
+        for(int i=1;i<LayeredShapeMetrics.CORNER_EVERY;i++)assertNull(m.beginCorner());
+        start=m.beginCorner();assertNotNull(start);
+        time.addAndGet(3_000_000L);bytes.addAndGet(200);
+        m.finishCorner(start);
+        assertEquals(3.0,recorded.get(LayeredShapeMetrics.CORNER_MS));
+        assertEquals(200.0,recorded.get(LayeredShapeMetrics.CORNER_BYTES));
+    }
+
     @Test void allocationUnavailableDoesNotInventZeroOrDisableTimeMetrics() {
         Api.reset();Api.active=true;
         var m=LayeredShapeMetrics.bind(Api.class,()->-1);

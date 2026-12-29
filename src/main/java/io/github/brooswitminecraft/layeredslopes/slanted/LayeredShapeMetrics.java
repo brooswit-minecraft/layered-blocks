@@ -5,6 +5,7 @@ import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
 import java.lang.management.ManagementFactory;
+import java.util.function.LongSupplier;
 
 /** Optional sampled geometry measurements. Never changes collision, shape keys or neighbor access. */
 final class LayeredShapeMetrics {
@@ -49,8 +50,12 @@ final class LayeredShapeMetrics {
 
     private volatile Port port;
     private final Allocations allocations;
+    private final LongSupplier clock;
     private final ThreadLocal<Counter> counters=ThreadLocal.withInitial(Counter::new);
-    LayeredShapeMetrics(Port port,Allocations allocations) { this.port=port;this.allocations=allocations; }
+    LayeredShapeMetrics(Port port,Allocations allocations) { this(port,allocations,System::nanoTime); }
+    LayeredShapeMetrics(Port port,Allocations allocations,LongSupplier clock) {
+        this.port=port;this.allocations=allocations;this.clock=clock;
+    }
 
     private static LayeredShapeMetrics discover() {
         try { return bind(Class.forName(API,false,LayeredShapeMetrics.class.getClassLoader()),Memory::allocated); }
@@ -81,7 +86,13 @@ final class LayeredShapeMetrics {
     private Sample begin() {
         Port current=port;
         if(current==null)return null;
-        try { return current.enabled() ? new Sample(System.nanoTime(),allocated()) : null; }
+        try {
+            if (!current.enabled()) return null;
+            // The first allocation read can initialize the management bean; never
+            // attribute instrumentation initialization or the ending read to geometry.
+            long bytes=allocated();
+            return new Sample(clock.getAsLong(),bytes);
+        }
         catch(RuntimeException | LinkageError unavailable) { port=null;return null; }
     }
 
@@ -93,8 +104,8 @@ final class LayeredShapeMetrics {
     void finishCold(Sample sample,int grid,long size) {
         Port current=port;
         if(sample==null||current==null)return;
+        double elapsed=(clock.getAsLong()-sample.start())/1_000_000.0;
         long bytes=allocated();
-        double elapsed=(System.nanoTime()-sample.start())/1_000_000.0;
         try {
             current.record(COLD_MS,elapsed);
             if(sample.bytes()>=0 && bytes>=sample.bytes())current.record(COLD_BYTES,bytes-sample.bytes());
@@ -106,8 +117,8 @@ final class LayeredShapeMetrics {
     void finishCorner(Sample sample) {
         Port current=port;
         if(sample==null||current==null)return;
+        double elapsed=(clock.getAsLong()-sample.start())/1_000_000.0;
         long bytes=allocated();
-        double elapsed=(System.nanoTime()-sample.start())/1_000_000.0;
         try {
             current.record(CORNER_MS,elapsed);
             if(sample.bytes()>=0 && bytes>=sample.bytes())current.record(CORNER_BYTES,bytes-sample.bytes());
