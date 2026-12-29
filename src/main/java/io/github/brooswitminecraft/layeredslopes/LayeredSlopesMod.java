@@ -23,6 +23,7 @@ import net.neoforged.fml.config.ModConfig;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.BuildCreativeModeTabContentsEvent;
 import net.neoforged.neoforge.event.tick.ServerTickEvent;
+import net.neoforged.neoforge.event.server.ServerStoppedEvent;
 import net.neoforged.neoforge.registries.DeferredBlock;
 import net.neoforged.neoforge.registries.DeferredItem;
 import net.neoforged.neoforge.registries.DeferredRegister;
@@ -334,6 +335,7 @@ public class LayeredSlopesMod {
         // excluded rather than silently wrong.
         NeoForge.EVENT_BUS.addListener(EventPriority.HIGHEST, this::beginServerTick);
         NeoForge.EVENT_BUS.addListener(this::logSlowColdBuildTicks);
+        NeoForge.EVENT_BUS.addListener(this::flushShapeBoundaryWarnings);
         // MINECRAFT-635: converts pre-existing vanilla thin snow in place as chunks load.
         NeoForge.EVENT_BUS.register(VanillaSnowConversion.class);
         LOGGER.info("Layered Slopes loaded");
@@ -351,6 +353,7 @@ public class LayeredSlopesMod {
      * near any slanted block.
      */
     private static final long SLOW_TICK_LOG_THRESHOLD_NANOS = 20_000_000L; // 20ms
+    private final ShapeBoundaryWarnings boundaryWarnings = new ShapeBoundaryWarnings();
 
     private void logSlowColdBuildTicks(ServerTickEvent.Post event) {
         long coldBuildNanos = SlantedRampShapes.currentTickColdBuildNanos();
@@ -365,17 +368,22 @@ public class LayeredSlopesMod {
         // round 14 (real, correctly-attributed cold-build time from the PRIOR tick that nothing
         // ever read before this tick's reset would otherwise have erased it) both fold into this
         // SAME visible count -- see SlantedRampShapes#COLD_BUILD_NANOS_THIS_TICK's own doc for
-        // both mechanisms. Logged so a persistently nonzero count is visible -- that would mean
-        // this tick's own coldBuildNanos total above is an undercount, not a tight bound.
-        long boundaryCrossingCount = SlantedRampShapes.currentTickBoundaryCrossingCount();
-        if (boundaryCrossingCount > 0) {
-            LOGGER.warn("Layered Slopes: {} cold slanted collision-shape build(s) could not be "
-                    + "cleanly attributed to this tick (straddled a tick boundary, or were real "
-                    + "cold-build time from the prior tick nothing read before this tick's reset) "
-                    + "and were excluded from the cold-build-time total above -- that total may "
-                    + "be an undercount this tick",
-                    boundaryCrossingCount);
-        }
+        // both mechanisms. Aggregate every drained count across 200 ticks and flush on stop.
+        // A nonzero summary means some per-tick totals were undercounts, not tight bounds.
+        logBoundarySummary(boundaryWarnings.tick(SlantedRampShapes.currentTickBoundaryCrossingCount()));
+    }
+
+    private void flushShapeBoundaryWarnings(ServerStoppedEvent event) {
+        logBoundarySummary(boundaryWarnings.flush());
+    }
+
+    private void logBoundarySummary(ShapeBoundaryWarnings.Summary summary) {
+        if (summary == null) return;
+        LOGGER.warn("Layered Slopes: {}{} cold slanted collision-shape builds could not be cleanly "
+                + "attributed across {} of {} server ticks (maximum {} in one tick). These were "
+                + "excluded from per-tick cold-build time; affected ticks may undercount.",
+                summary.saturated() ? "at least " : "", summary.excluded(),
+                summary.affectedTicks(), summary.ticks(), summary.maxPerTick());
     }
 
     private void registerDataMaps(RegisterDataMapTypesEvent event) {
