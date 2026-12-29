@@ -462,11 +462,17 @@ public final class SlantedRampShapes {
         ShapeKey key = new ShapeKey(anchor, corners, ownHeight, configuredGrid);
         try {
             return CACHE.get(key, () -> {
+                var metrics = LayeredShapeMetrics.instance();
+                var sample = metrics.beginCold();
                 long startGeneration = CURRENT_TICK_GENERATION.get();
                 long start = System.nanoTime();
                 VoxelShape shape = buildUncached(anchor, corners, ownHeight, configuredGrid);
                 long elapsedNanos = System.nanoTime() - start;
                 attributeColdBuildTime(elapsedNanos, Thread.currentThread(), startGeneration);
+                if (sample != null) {
+                    int actualGrid = spread(corners, ownHeight) == 0.0 ? 0 : effectiveGrid(corners, ownHeight, configuredGrid);
+                    metrics.finishCold(sample, actualGrid, CACHE.size());
+                }
                 return shape;
             });
         } catch (ExecutionException e) {
