@@ -1,6 +1,7 @@
 package io.github.brooswitminecraft.layeredslopes.slanted;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.atomic.AtomicLong;
@@ -601,6 +602,9 @@ public final class SlantedRampShapes {
             // footprint is one height, so it is one box, with none of this class's grid cost.
             return singleBox(0, 0, 16, 16, ceiling, ownHeight);
         }
+        if (mergeTolerance == 0.0) {
+            return unionBalanced(exactRowBoxes(anchor, corners, ownHeight, grid)).shape().optimize();
+        }
         double cellSize = 16.0 / grid;
         List<VoxelShape> boxes = new ArrayList<>(grid);
         for (int iz = 0; iz < grid; iz++) {
@@ -654,6 +658,65 @@ public final class SlantedRampShapes {
             }
         }
         return unionBalanced(boxes).shape().optimize();
+    }
+
+    /**
+     * Exact production row runs, coalesced in Z only if their X extent, committed
+     * sample height and touching Z boundary are identical. Never average heights
+     * or bridge a rounding gap. Each emitted rectangle is exactly the union of
+     * the original row boxes; the same balanced union/optimize follows.
+     * Reuse one sampling row rather than allocating one for each Z coordinate.
+     */
+    static List<VoxelShape> exactRowBoxes(Anchor anchor, CornerHeights.ResolvedCorners corners,
+                                         double ownHeight, int grid) {
+        if (spread(corners, ownHeight) == 0.0) {
+            return List.of(singleBox(0, 0, 16, 16, anchor.isCeiling(), ownHeight));
+        }
+        boolean ceiling = anchor.isCeiling();
+        double size = 16.0 / grid;
+        List<VoxelShape> boxes = new ArrayList<>(grid);
+        double[] heights = new double[grid], currentHeight = new double[grid], activeHeight = new double[grid];
+        int[] currentEnd = new int[grid], activeEnd = new int[grid], activeStartZ = new int[grid];
+        for (int z = 0; z < grid; z++) {
+            double minZ = z * size;
+            double centerZ = (minZ + size / 2) / 16.0;
+            Arrays.fill(currentEnd, 0);
+            for (int x = 0; x < grid; x++) {
+                double centerX = (x * size + size / 2) / 16.0;
+                heights[x] = Math.clamp(SlantedLayeredGeometry.heightAt(centerX, centerZ,
+                        corners.nw(), corners.ne(), corners.sw(), corners.se(), ownHeight), 0.0, 16.0);
+            }
+            for (int x = 0; x < grid;) {
+                int end = x + 1;
+                while (end < grid && heights[end] == heights[x]) {
+                    end++;
+                }
+                currentEnd[x] = end;
+                currentHeight[x] = heights[end - 1];
+                x = end;
+            }
+            for (int x = 0; x < grid; x++) {
+                if (activeEnd[x] != 0 && (currentEnd[x] != activeEnd[x]
+                        || Double.doubleToLongBits(currentHeight[x]) != Double.doubleToLongBits(activeHeight[x])
+                        || (z - 1) * size + size != minZ)) {
+                    boxes.add(singleBox(x * size, activeStartZ[x] * size, activeEnd[x] * size,
+                            (z - 1) * size + size, ceiling, activeHeight[x]));
+                    activeEnd[x] = 0;
+                }
+                if (currentEnd[x] != 0 && activeEnd[x] == 0) {
+                    activeEnd[x] = currentEnd[x];
+                    activeHeight[x] = currentHeight[x];
+                    activeStartZ[x] = z;
+                }
+            }
+        }
+        for (int x = 0; x < grid; x++) {
+            if (activeEnd[x] != 0) {
+                boxes.add(singleBox(x * size, activeStartZ[x] * size, activeEnd[x] * size,
+                        (grid - 1) * size + size, ceiling, activeHeight[x]));
+            }
+        }
+        return boxes;
     }
 
     /**

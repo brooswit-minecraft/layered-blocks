@@ -156,6 +156,18 @@ public final class LayeredSlimeGameTests {
         ServerLevel level = helper.getLevel();
         BlockPos pos = helper.absolutePos(new BlockPos(1, 2, 1));
         LayeredBlock slime = LayeredSlopesMod.LAYERED_SLIME_BLOCK.get();
+        // A flat-height assertion requires a flat neighborhood when slopes are
+        // enabled too. The old test queried an unplaced state beside air, so
+        // the actual slope correctly tapered and failed the flat assertion.
+        // Preserve the real fixture and populate identical neighbors for each
+        // tested anchor/thickness; the subsequent support/settling checks must
+        // still begin with exactly the original cells.
+        BlockState[][] original = new BlockState[3][3];
+        for (int dx = -1; dx <= 1; dx++) {
+            for (int dz = -1; dz <= 1; dz++) {
+                original[dx + 1][dz + 1] = level.getBlockState(pos.offset(dx, 0, dz));
+            }
+        }
         for (Anchor anchor : Anchor.values()) {
             for (int layers = LayerMath.MIN_LAYERS; layers <= LayerMath.MAX_LAYERS; layers++) {
                 BlockState state = slime(anchor, layers);
@@ -166,9 +178,20 @@ public final class LayeredSlimeGameTests {
                 var saved = BlockState.CODEC.encodeStart(NbtOps.INSTANCE, state).getOrThrow();
                 BlockState loaded = BlockState.CODEC.parse(NbtOps.INSTANCE, saved).getOrThrow();
                 helper.assertTrue(loaded == state, state + " came back from disk as " + loaded);
-                var shape = state.getCollisionShape(level, pos).bounds();
+                for (int dx = -1; dx <= 1; dx++) {
+                    for (int dz = -1; dz <= 1; dz++) {
+                        level.setBlock(pos.offset(dx, 0, dz), state, QUIET);
+                    }
+                }
+                var shape = level.getBlockState(pos).getCollisionShape(level, pos).bounds();
                 helper.assertTrue(near(shape.minY * 16, LayerMath.minY(anchor.isCeiling(), layers))
                         && near(shape.maxY * 16, LayerMath.maxY(anchor.isCeiling(), layers)), state + " has shape " + shape);
+            }
+        }
+
+        for (int dx = -1; dx <= 1; dx++) {
+            for (int dz = -1; dz <= 1; dz++) {
+                level.setBlock(pos.offset(dx, 0, dz), original[dx + 1][dz + 1], QUIET);
             }
         }
 

@@ -123,6 +123,30 @@ LayeredBlockSlopes.registerActivation("yourmodid");
   key is `true` on a registry-compatible server (a newer additive registry refuses it earlier); removing the add-on from a world (sloped, then flat after restart, file unchanged);
   and a client with the add-on on a base-only server (flat).
 
+## Exact collision-box coalescing
+
+The production grid's zero-tolerance row boxes can share one rectangle in the Z
+direction when both X endpoints, the committed height (bit-identical), and the
+touching Z boundary match exactly. Neither the selected grid nor its sampled
+heights change. The original balanced Boolean union and optimization remain;
+the historical nonzero-tolerance comparison path is unchanged.
+
+`ExactRowCoalescingTest` compares the actual collision path against the
+pre-coalescing row-box reference using real Minecraft shapes: 500 seeded
+floor/ceiling examples over grids 2, 3, 4, 8 and 16, symmetric difference,
+per-axis collision queries, and emitted rectangle counts. The optional
+allocation/time diagnostic can be enabled with
+`JAVA_TOOL_OPTIONS=-Dlayered.testAllocation=true ./gradlew test --tests '*ExactRowCoalescingTest'`.
+Timing is diagnostic, not a hardware-independent pass/fail threshold.
+
+A local exploratory run showed 33,474 to 17,883 boxes across the mixed cases.
+On 120 synthetic consistent slopes, before/candidate/restored allocated bytes
+were 43,633,688 / 9,570,288 / 43,633,688 and elapsed milliseconds
+29.46 / 6.03 / 28.69. On 120 uneven cases, allocated bytes were
+550,820,688 / 549,382,168 / 550,820,688 and elapsed milliseconds
+1,208.56 / 1,196.00 / 1,198.66. These are cold-shape construction workloads
+on one machine, not measured in-game FPS or overall server tick speed.
+
 ## Not the add-on: the historical prototype
 
 `slanted-layered-slopes-prototype/` is a historical prototype subproject. It registers its own
