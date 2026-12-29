@@ -1,0 +1,39 @@
+# Only on this branch, never for a PR: the existing server tests again and again, with a probe that
+# writes down what the two chunks of the wall test go through.
+name: Wall unload check
+on:
+  push:
+    branches: [claude/wall-unload-check]
+permissions:
+  contents: read
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        load: [plain, busy]
+        part: [1, 2, 3]
+    name: ${{ matrix.load }} ${{ matrix.part }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: gradle
+      - run: ./gradlew classes secondModClasses
+      - name: Run the server tests again and again
+        run: |
+          if [ "${{ matrix.load }}" = busy ]; then
+            for i in 1 2 3 4 5 6; do (timeout 1200 sh -c 'while :; do :; done' &) ; done
+          fi
+          for i in $(seq 1 12); do
+            timeout 180 ./gradlew runGameTestServer > run.log 2>&1 || true
+            echo "RUN $i $(grep -oE '[0-9]+ GAME TESTS COMPLETE IN [0-9.a-z ]+' run.log)"
+            grep -oE 'All [0-9]+ required tests passed|LogTestReporter.*failed at.*|error: .*' run.log || tail -5 run.log
+            grep -oE 'PROBE .*' run.log || true
+          done

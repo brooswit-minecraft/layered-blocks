@@ -483,8 +483,8 @@ public final class LayeredSideGameTests {
         seam.comeBackAndSettle(helper, sequence);
     }
 
-    /** The wall breaks, and both chunks unload before the layers have had their tick. */
-    @GameTest(template = "flat_platform", timeoutTicks = 1200)
+    /** Check branch: the test as it is on main, with the probe and without its tick limit. */
+    @GameTest(template = "flat_platform", timeoutTicks = 400000)
     public static void layersSettleWhenBothChunksUnloadedRightAfterTheWallBroke(GameTestHelper helper) {
         Seam seam = Seam.at(helper, 96);
         ServerLevel level = seam.level();
@@ -492,12 +492,49 @@ public final class LayeredSideGameTests {
         level.setBlock(seam.wall(), AIR, Block.UPDATE_ALL);
         helper.assertTrue(level.getBlockState(seam.cell()) == seam.onWall() && seam.willLookAgain(),
                 "the broken wall should make its layers look");
+        SeamProbe probe = new SeamProbe("asIs", level, seam.cell(), seam.wall(), seam.onWall().getBlock());
         GameTestSequence sequence = helper.startSequence()
                 .thenExecute(() -> seam.keepLoaded(seam.near(), false))
                 .thenWaitUntil(() -> helper.assertTrue(!level.isLoaded(seam.cell()) && !level.isLoaded(seam.wall()),
                         "both chunks should unload"))
-                .thenIdle(20);
-        seam.comeBackAndSettle(helper, sequence);
+                .thenExecute(() -> probe.say("STEP isLoaded is false"))
+                .thenIdle(20)
+                .thenExecute(() -> probe.say("STEP come back"));
+        settle(helper, sequence, seam, probe);
+    }
+
+    /** Check branch: the layers' chunk is already on disk, as a chunk in play is, when the wall breaks. */
+    @GameTest(template = "flat_platform", timeoutTicks = 400000)
+    public static void probeSavedBeforeTheWallBroke(GameTestHelper helper) {
+        Seam seam = Seam.at(helper, 160);
+        ServerLevel level = seam.level();
+        seam.build();
+        level.getChunkSource().save(false);
+        SeamProbe probe = new SeamProbe("savedFirst", level, seam.cell(), seam.wall(), seam.onWall().getBlock());
+        level.setBlock(seam.wall(), AIR, Block.UPDATE_ALL);
+        probe.say("STEP wall broke");
+        helper.assertTrue(level.getBlockState(seam.cell()) == seam.onWall() && seam.willLookAgain(),
+                "the broken wall should make its layers look");
+        GameTestSequence sequence = helper.startSequence()
+                .thenExecute(() -> seam.keepLoaded(seam.near(), false))
+                .thenWaitUntil(() -> helper.assertTrue(probe.unloaded, "both chunks should unload"))
+                .thenIdle(20)
+                .thenExecute(() -> probe.say("STEP come back"));
+        settle(helper, sequence, seam, probe);
+    }
+
+    private static void settle(GameTestHelper helper, GameTestSequence sequence, Seam seam, SeamProbe probe) {
+        ServerLevel level = seam.level();
+        BlockState floor = flat(LayeredSlopesMod.LAYERED_DIRT.get(), Anchor.FLOOR, Seam.LAYERS);
+        sequence.thenExecute(() -> seam.keepLoaded(new ChunkPos(seam.wall()), true))
+                .thenWaitUntil(() -> {
+                    boolean settled = level.isLoaded(seam.cell()) && level.getBlockState(seam.cell()) == floor;
+                    helper.assertTrue(settled || probe.readyTicks > 2000, "still waiting");
+                    probe.look();
+                    probe.say("RESULT " + (settled ? "SETTLED" : "LOST") + " realUnload=" + probe.unloaded
+                            + " readyTicks=" + probe.readyTicks + " overOldLimit=" + (probe.ticks() > 1190));
+                    probe.done = true;
+                }).thenSucceed();
     }
 
     // ---- Fluids ----
