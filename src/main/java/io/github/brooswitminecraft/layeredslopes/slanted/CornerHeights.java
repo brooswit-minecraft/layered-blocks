@@ -106,7 +106,7 @@ public final class CornerHeights {
      * override nor the mean -- this specific cross-anchor-adjacency case isn't addressed by
      * John's three-tier rule, and NEUTRAL preserves this suite's pre-round-3 "don't invent
      * anything, fall back to flat" behavior for it). {@code Kind.EMPTY} for air, else {@code
-     * Kind.FULL} only for a SOLID, FULL-CUBE, non-layered block -- see {@link SharedCornerMath}'s
+     * Kind.FULL} for a SOLID, FULL-CUBE, non-layered block (including visible full-cube soul sand) -- see {@link SharedCornerMath}'s
      * own class doc for the full three-tier precedence rule this feeds, and {@link
      * #resolve(BlockState, Anchor, BlockGetter, BlockPos, int)}'s own doc for the round-9
      * correction to what counts as FULL versus EMPTY.
@@ -161,7 +161,8 @@ public final class CornerHeights {
      * "air is EMPTY, anything else non-layered is FULL" check wrongly classified every non-solid,
      * non-full-cube neighbor -- bamboo, flowers, tall grass, torches, and anything else that is
      * not a normal solid cube, John's examples, not an allowlist -- as a FULL-height override.
-     * Only a SOLID, FULL-CUBE neighbor may force the full-height override; everything else that
+     * Only a SOLID, FULL-CUBE neighbor may force the full-height override (with the intrinsic
+     * recessed-collision exception for vanilla soul sand); everything else that
      * isn't an eligible {@link LayeredBlock} (air included) is EMPTY, same tier. {@link
      * BlockState#isCollisionShapeFullBlock(BlockGetter, BlockPos)} is the idiomatic vanilla check
      * for exactly this -- it's how vanilla itself distinguishes a normal solid block from anything
@@ -183,7 +184,12 @@ public final class CornerHeights {
         if (neighbor.getBlock() instanceof LayeredBlock) {
             return SharedCornerMath.Cell.NEUTRAL;
         }
-        return neighbor.isCollisionShapeFullBlock(level, pos) ? SharedCornerMath.Cell.FULL_BLOCK : SharedCornerMath.Cell.EMPTY_SPACE;
+        // Soul sand is a full visible terrain cube with a deliberately recessed (14/16)
+        // vanilla collision surface. Treat its visible boundary like an ordinary solid
+        // terrain block, not like air; otherwise both adjacent shared corners fall to 0.
+        // Keep this narrow: slabs, stairs, flowers and other partial blocks remain EMPTY.
+        return neighbor.is(Blocks.SOUL_SAND) || neighbor.isCollisionShapeFullBlock(level, pos)
+                ? SharedCornerMath.Cell.FULL_BLOCK : SharedCornerMath.Cell.EMPTY_SPACE;
     }
 
     /**
