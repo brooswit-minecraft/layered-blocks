@@ -4,7 +4,8 @@
   "package": "io.github.brooswitminecraft.layeredslopes.mixin",
   "compatibilityLevel": "JAVA_21",
   "mixins": [
-    "EntitySlimeFrictionMixin"
+    "EntitySlimeFrictionMixin",
+    "ServerSnowfallMixin"
   ],
   "injectors": {
     "defaultRequire": 1
