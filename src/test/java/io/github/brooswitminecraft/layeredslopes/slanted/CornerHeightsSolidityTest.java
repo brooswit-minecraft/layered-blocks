@@ -45,6 +45,23 @@ class CornerHeightsSolidityTest {
     }
 
     @Test
+    void soulSandUsesVisibleFullCubeBoundaryWithoutChangingVanillaCollision() {
+        BlockState soulSand = Blocks.SOUL_SAND.defaultBlockState();
+        var level = EmptyBlockGetter.INSTANCE;
+        assertEquals(14.0 / 16.0, soulSand.getCollisionShape(level, BlockPos.ZERO)
+                .max(net.minecraft.core.Direction.Axis.Y), 1e-9);
+        assertEquals(SharedCornerMath.Kind.FULL, resolve(soulSand).kind());
+        assertEquals(SharedCornerMath.Kind.FULL,
+                CornerHeights.resolve(soulSand, Anchor.CEILING, level, BlockPos.ZERO).kind());
+        assertEquals(SharedCornerMath.Kind.FULL, resolve(Blocks.SOUL_SOIL.defaultBlockState()).kind());
+        var layer = SharedCornerMath.Cell.of(8);
+        var full = resolve(soulSand);
+        assertEquals(16.0, SharedCornerMath.junctionHeight(layer, layer, full,
+                SharedCornerMath.Cell.EMPTY_SPACE).orElseThrow());
+        assertEquals(16.0, SharedCornerMath.edgeMidpoint(layer, full).orElseThrow());
+    }
+
+    @Test
     void airResolvesEmpty() {
         assertEquals(SharedCornerMath.Kind.EMPTY, resolve(Blocks.AIR.defaultBlockState()).kind(),
                 "air must classify as EMPTY");

@@ -63,9 +63,10 @@ public final class LayeredBlockSlopesGameTests {
         BlockPos pos = new BlockPos(1, 1, 1);
         helper.setBlock(pos, block.defaultBlockState().setValue(LayeredBlock.LAYERS, 4));
         helper.setBlock(pos.east(), Blocks.STONE.defaultBlockState());
-        helper.setBlock(pos.west(), Blocks.AIR.defaultBlockState());
-        helper.setBlock(pos.north(), Blocks.AIR.defaultBlockState());
-        helper.setBlock(pos.south(), Blocks.AIR.defaultBlockState());
+        for (int dx = -1; dx <= 1; dx++) for (int dz = -1; dz <= 1; dz++) {
+            if ((dx == 0 && dz == 0) || (dx == 1 && dz == 0)) continue;
+            helper.setBlock(pos.offset(dx, 0, dz), Blocks.AIR.defaultBlockState());
+        }
 
         BlockPos absolute = helper.absolutePos(pos);
         BlockState placed = helper.getLevel().getBlockState(absolute);
@@ -80,6 +81,24 @@ public final class LayeredBlockSlopesGameTests {
             helper.assertTrue(Math.abs(top - flatTop) < 1.0e-6 && Math.abs(collision.min(Direction.Axis.Y)) < 1.0e-6,
                     "slopes off: collision must be the flat 4/16 box, got top " + top + " (" + state + ")");
         }
+        // A normal soul-sand cube looks full but its vanilla collision is 14/16 high.
+        // The ramp must meet the visible edge while leaving that sink/slow mechanic alone.
+        helper.setBlock(pos.east(), Blocks.SOUL_SAND.defaultBlockState());
+        var soulCorners = block.resolvedCorners(placed, helper.getLevel(), absolute);
+        helper.assertTrue(soulCorners.ne() == 16 && soulCorners.se() == 16
+                && soulCorners.nw() == 0 && soulCorners.sw() == 0,
+                "soul sand must join the two east corners, not classify as air: " + soulCorners);
+        var soulPos = absolute.east();
+        helper.assertTrue(Math.abs(helper.getLevel().getBlockState(soulPos)
+                .getCollisionShape(helper.getLevel(), soulPos).max(Direction.Axis.Y) - .875) < 1e-6,
+                "vanilla soul sand collision must stay recessed at 14/16");
+        double soulTop = placed.getCollisionShape(helper.getLevel(), absolute).max(Direction.Axis.Y);
+        helper.assertTrue(enabled ? soulTop > flatTop : Math.abs(soulTop - flatTop) < 1e-6,
+                "soul sand must obey the existing slope activation setting");
+        helper.setBlock(pos.east(), Blocks.OAK_SLAB.defaultBlockState());
+        var slabCorners = block.resolvedCorners(placed, helper.getLevel(), absolute);
+        helper.assertTrue(slabCorners.ne() == 0 && slabCorners.se() == 0,
+                "a real partial block must still classify as empty: " + slabCorners);
         helper.succeed();
     }
 
