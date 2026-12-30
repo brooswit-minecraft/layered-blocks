@@ -57,7 +57,7 @@ public class LayeredSideBlock extends Block implements LiquidBlockContainer {
     public static final DirectionProperty SUPPORT = DirectionProperty.create("support", Direction.Plane.HORIZONTAL);
 
     /** How long to wait before looking again at a wall whose chunk isn't loaded. */
-    private static final int LOOK_AGAIN_TICKS = 20;
+    static final int LOOK_AGAIN_TICKS = 20;
 
     private static final Map<Direction, VoxelShape[]> SHAPES = buildShapes();
 
@@ -161,6 +161,9 @@ public class LayeredSideBlock extends Block implements LiquidBlockContainer {
             LevelAccessor level, BlockPos pos, BlockPos neighborPos) {
         if (direction == state.getValue(SUPPORT) && !isHeldBy(level, neighborPos, neighborState, direction)) {
             level.scheduleTick(pos, this, 1);
+            // Scheduling alone doesn't make the game save this chunk. The wall may be in the next one, and if
+            // both unload before the tick, a chunk that was already saved would come back without it.
+            level.getChunk(pos).setUnsaved(true);
         }
         return super.updateShape(state, direction, neighborState, level, pos, neighborPos);
     }
