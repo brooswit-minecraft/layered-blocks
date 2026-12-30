@@ -2,6 +2,10 @@ package io.github.brooswitminecraft.layeredslopes;
 
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.locks.LockSupport;
+import java.util.function.BooleanSupplier;
 import java.util.stream.Collectors;
 
 import net.minecraft.core.BlockPos;
@@ -29,6 +33,7 @@ import net.minecraft.world.level.block.Mirror;
 import net.minecraft.world.level.block.Rotation;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.Property;
+import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.levelgen.structure.BoundingBox;
 import net.minecraft.world.level.material.Fluid;
 import net.minecraft.world.level.material.Fluids;
@@ -447,19 +452,76 @@ public final class LayeredSideGameTests {
             return level.getBlockTicks().hasScheduledTick(cell, onWall().getBlock());
         }
 
-        /** Loads the wall's chunk, and so lets the layers' chunk tick, and waits for them to come down. */
+        /** The layers' chunk, or null while it is away. Asking the level for it, or for a block in it, would keep it loaded. */
+        LevelChunk layersChunk() {
+            ChunkPos chunk = new ChunkPos(cell);
+            return level.getChunkSource().getChunkNow(chunk.x, chunk.z);
+        }
+
+        boolean settled() {
+            LevelChunk chunk = layersChunk();
+            return chunk != null && chunk.getBlockState(cell) == flat(LayeredSlopesMod.LAYERED_DIRT.get(), Anchor.FLOOR, LAYERS);
+        }
+
+        /** Whether scheduled ticks run in the layers' chunk. */
+        boolean ticks() {
+            long chunk = ChunkPos.asLong(cell);
+            return level.getChunkSource().isPositionTicking(chunk) && level.areEntitiesLoaded(chunk);
+        }
+
+        /**
+         * Waits for something the game does with chunks on other threads. The test server runs its ticks as
+         * fast as it can: a chunk that takes half a second may take five ticks or over a thousand, so counting
+         * them says nothing about such work. While it isn't done, ticks here take as long as on a real server.
+         */
+        void waitForChunks(GameTestHelper helper, GameTestSequence sequence, BooleanSupplier done, String what) {
+            sequence.thenWaitUntil(() -> {
+                if (!done.getAsBoolean()) {
+                    LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(50));
+                    helper.fail(what + "; " + describe());
+                }
+            });
+        }
+
+        /** Breaks the wall while the layers' chunk can't tick, so the check is still to come. */
+        void breakWall(GameTestHelper helper) {
+            level.setBlock(wall, AIR, Block.UPDATE_ALL);
+            helper.assertTrue(level.getBlockState(cell) == onWall() && willLookAgain(),
+                    "the broken wall should make its layers look; " + describe());
+        }
+
+        /** Lets both chunks go, until the layers' chunk is really gone and not only out of reach. */
+        void goAway(GameTestHelper helper, GameTestSequence sequence) {
+            sequence.thenExecute(() -> keepLoaded(near, false));
+            // The scheduled ticks leave the level with their chunk. Until then a returning chunk is the old one.
+            waitForChunks(helper, sequence, () -> !level.isLoaded(cell) && !level.isLoaded(wall) && !willLookAgain(),
+                    "both chunks should unload");
+            sequence.thenIdle(20);
+        }
+
+        /** Loads the wall's chunk, and so lets the layers' chunk tick. Then the layers have to come down at once. */
         void comeBackAndSettle(GameTestHelper helper, GameTestSequence sequence) {
-            sequence.thenExecute(() -> keepLoaded(new ChunkPos(wall), true))
-                    .thenWaitUntil(() -> helper.assertTrue(level.isLoaded(cell) && level.getBlockState(cell)
-                                    == flat(LayeredSlopesMod.LAYERED_DIRT.get(), Anchor.FLOOR, LAYERS),
-                            "layers without a wall stayed as they were after their wall's chunk came back"))
+            sequence.thenExecute(() -> keepLoaded(new ChunkPos(wall), true));
+            waitForChunks(helper, sequence, this::ticks, "the layers' chunk should load and tick");
+            sequence.thenExecute(() -> helper.assertTrue(settled() || willLookAgain(),
+                            "the check of the layers was lost on the way; " + describe()))
+                    .thenIdle(LayeredSideBlock.LOOK_AGAIN_TICKS + 2)
                     .thenExecute(() -> {
+                        helper.assertTrue(settled(),
+                                "layers without a wall stayed as they were after their wall's chunk came back; " + describe());
                         for (BlockPos used : List.of(cell, cell.below(), wall)) {
                             level.setBlock(used, AIR, QUIET);
                         }
                         keepLoaded(near, false);
                         keepLoaded(new ChunkPos(wall), false);
-                    }).thenSucceed();
+                    });
+        }
+
+        /** What a failure needs to tell a slow chunk from a lost check. */
+        private String describe() {
+            LevelChunk chunk = layersChunk();
+            return "layers' chunk loaded=" + level.isLoaded(cell) + " ticking=" + ticks() + ", wall's chunk loaded=" + level.isLoaded(wall)
+                    + ", check scheduled=" + willLookAgain() + ", block=" + (chunk == null ? "away" : chunk.getBlockState(cell));
         }
     }
 
@@ -470,34 +532,54 @@ public final class LayeredSideGameTests {
         ServerLevel level = seam.level();
         seam.build();
         level.setBlock(seam.wall(), AIR, QUIET);
-        GameTestSequence sequence = helper.startSequence()
-                .thenWaitUntil(() -> helper.assertTrue(level.isLoaded(seam.cell()) && !level.isLoaded(seam.wall()),
-                        "the wall's chunk should unload and the layers' chunk stay"))
-                .thenExecute(() -> {
-                    helper.assertFalse(seam.willLookAgain(), "control: nothing should be scheduled yet");
-                    seam.onWall().tick(level, seam.cell(), level.random);
-                    helper.assertTrue(level.getBlockState(seam.cell()) == seam.onWall(), "layers changed without knowing about their wall");
-                    helper.assertFalse(level.isLoaded(seam.wall()), "looking for the wall loaded its chunk");
-                    helper.assertTrue(seam.willLookAgain(), "the check was dropped because the wall's chunk is away");
-                });
+        GameTestSequence sequence = helper.startSequence();
+        seam.waitForChunks(helper, sequence, () -> level.isLoaded(seam.cell()) && !level.isLoaded(seam.wall()),
+                "the wall's chunk should unload and the layers' chunk stay");
+        sequence.thenExecute(() -> {
+            helper.assertFalse(seam.willLookAgain(), "control: nothing should be scheduled yet");
+            seam.onWall().tick(level, seam.cell(), level.random);
+            helper.assertTrue(level.getBlockState(seam.cell()) == seam.onWall(), "layers changed without knowing about their wall");
+            helper.assertFalse(level.isLoaded(seam.wall()), "looking for the wall loaded its chunk");
+            helper.assertTrue(seam.willLookAgain(), "the check was dropped because the wall's chunk is away");
+        });
         seam.comeBackAndSettle(helper, sequence);
+        sequence.thenSucceed();
     }
 
-    /** The wall breaks, and both chunks unload before the layers have had their tick. */
+    /**
+     * The wall breaks, and both chunks unload before the layers have had their tick. Once with the layers only
+     * just built, and once with their chunk saved since, as it nearly always is in a world: then nothing but
+     * the scheduled check itself is left to save.
+     */
     @GameTest(template = "flat_platform", timeoutTicks = 1200)
     public static void layersSettleWhenBothChunksUnloadedRightAfterTheWallBroke(GameTestHelper helper) {
-        Seam seam = Seam.at(helper, 96);
-        ServerLevel level = seam.level();
-        seam.build();
-        level.setBlock(seam.wall(), AIR, Block.UPDATE_ALL);
-        helper.assertTrue(level.getBlockState(seam.cell()) == seam.onWall() && seam.willLookAgain(),
-                "the broken wall should make its layers look");
-        GameTestSequence sequence = helper.startSequence()
-                .thenExecute(() -> seam.keepLoaded(seam.near(), false))
-                .thenWaitUntil(() -> helper.assertTrue(!level.isLoaded(seam.cell()) && !level.isLoaded(seam.wall()),
-                        "both chunks should unload"))
-                .thenIdle(20);
+        Seam justBuilt = Seam.at(helper, 96);
+        justBuilt.build();
+        justBuilt.breakWall(helper);
+        GameTestSequence sequence = helper.startSequence();
+        unloadAndComeBack(helper, sequence, justBuilt);
+
+        Seam saved = Seam.at(helper, 128);
+        sequence.thenExecute(saved::build);
+        saved.waitForChunks(helper, sequence, () -> {
+            saved.level().getChunkSource().save(false);
+            return !saved.layersChunk().isUnsaved();
+        }, "the layers' chunk should be saved");
+        sequence.thenExecute(() -> {
+            helper.assertFalse(saved.layersChunk().isUnsaved() || saved.willLookAgain(), "control: nothing should be left to save");
+            saved.breakWall(helper);
+        });
+        unloadAndComeBack(helper, sequence, saved);
+        sequence.thenSucceed();
+    }
+
+    private static void unloadAndComeBack(GameTestHelper helper, GameTestSequence sequence, Seam seam) {
+        AtomicReference<LevelChunk> before = new AtomicReference<>();
+        sequence.thenExecute(() -> before.set(seam.layersChunk()));
+        seam.goAway(helper, sequence);
         seam.comeBackAndSettle(helper, sequence);
+        sequence.thenExecute(() -> helper.assertTrue(before.get() != null && seam.layersChunk() != before.get(),
+                "control: the layers' chunk never unloaded"));
     }
 
     // ---- Fluids ----
