@@ -1,0 +1,59 @@
+# Only on this branch, never for a PR: the server tests again and again, before and after the fix.
+name: Wall unload proof
+on:
+  push:
+    branches: [claude/wall-unload-proof]
+permissions:
+  contents: read
+jobs:
+  proof:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {code: before, load: plain, part: 1, runs: 40}
+          - {code: before, load: plain, part: 2, runs: 40}
+          - {code: before, load: plain, part: 3, runs: 40}
+          - {code: before, load: plain, part: 4, runs: 40}
+          - {code: before, load: plain, part: 5, runs: 40}
+          - {code: before, load: stall, part: 1, runs: 12}
+          - {code: test-only, load: plain, part: 1, runs: 12}
+          - {code: after, load: plain, part: 1, runs: 40}
+          - {code: after, load: plain, part: 2, runs: 40}
+          - {code: after, load: busy, part: 1, runs: 20}
+          - {code: after, load: busy, part: 2, runs: 20}
+          - {code: after, load: stall, part: 1, runs: 20}
+    name: ${{ matrix.code }} ${{ matrix.load }} ${{ matrix.part }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: gradle
+      - name: Pick the code
+        run: |
+          D=src/main/java/io/github/brooswitminecraft/layeredslopes
+          case "${{ matrix.code }}" in
+            before) git checkout 7cc7a78 -- $D/LayeredSideBlock.java $D/LayeredSideGameTests.java ;;
+            test-only) sed -i '/setUnsaved(true)/d' $D/LayeredSideBlock.java ;;
+          esac
+          git diff HEAD --stat
+      - run: ./gradlew classes secondModClasses
+      - name: Run the server tests again and again
+        env:
+          STALL_MS: ${{ matrix.load == 'stall' && '2000' || '0' }}
+        run: |
+          if [ "${{ matrix.load }}" = busy ]; then
+            for i in 1 2 3 4 5 6; do (timeout 2200 sh -c 'while :; do :; done' &) ; done
+          fi
+          for i in $(seq 1 ${{ matrix.runs }}); do
+            timeout 180 ./gradlew runGameTestServer > run.log 2>&1 || true
+            echo "RUN $i $(grep -oE '[0-9]+ GAME TESTS COMPLETE IN [0-9.a-z ]+' run.log) $(grep -oE 'All [0-9]+ required tests passed|[0-9]+ required tests failed' run.log)"
+            grep -oE 'CHUNK (BACK|NEVER).*|LogTestReporter.*failed at.*|error: .*' run.log || tail -5 run.log
+          done
