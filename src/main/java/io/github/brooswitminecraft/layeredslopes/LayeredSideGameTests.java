@@ -472,12 +472,13 @@ public final class LayeredSideGameTests {
         /**
          * Waits for something the game does with chunks on other threads. The test server runs its ticks as
          * fast as it can: a chunk that takes half a second may take five ticks or over a thousand, so counting
-         * them says nothing about such work. While it isn't done, ticks here take as long as on a real server.
+         * them says nothing about such work. While it isn't done, each tick here takes a little real time. That is
+         * well under a tick's 50 ms, because the game only unloads chunks in the time its ticks have to spare.
          */
         void waitForChunks(GameTestHelper helper, GameTestSequence sequence, BooleanSupplier done, String what) {
             sequence.thenWaitUntil(() -> {
                 if (!done.getAsBoolean()) {
-                    LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(50));
+                    LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(20));
                     helper.fail(what + "; " + describe());
                 }
             });
