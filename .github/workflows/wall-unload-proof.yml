@@ -11,21 +11,16 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {code: before, load: plain, part: 1, runs: 60}
-          - {code: before, load: plain, part: 2, runs: 60}
-          - {code: before, load: plain, part: 3, runs: 60}
-          - {code: before, load: plain, part: 4, runs: 60}
-          - {code: before, load: plain, part: 5, runs: 60}
-          - {code: before, load: plain, part: 6, runs: 60}
-          - {code: before, load: plain, part: 7, runs: 60}
           - {code: test-only, load: plain, part: 1, runs: 15}
           - {code: after, load: plain, part: 1, runs: 40}
           - {code: after, load: plain, part: 2, runs: 40}
           - {code: after, load: plain, part: 3, runs: 40}
           - {code: after, load: plain, part: 4, runs: 40}
+          - {code: after, load: plain, part: 5, runs: 40}
           - {code: after, load: busy, part: 1, runs: 20}
           - {code: after, load: busy, part: 2, runs: 20}
-          - {code: after, load: stall, part: 1, runs: 10}
+          - {code: after, load: stall, part: 1, runs: 15}
+          - {code: after, load: stall, part: 2, runs: 15}
     name: ${{ matrix.code }} ${{ matrix.load }} ${{ matrix.part }}
     runs-on: ubuntu-latest
     timeout-minutes: 40
