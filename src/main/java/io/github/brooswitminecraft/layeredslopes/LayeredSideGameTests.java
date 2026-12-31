@@ -452,13 +452,15 @@ public final class LayeredSideGameTests {
             return level.getBlockTicks().hasScheduledTick(cell, onWall().getBlock());
         }
 
+        /** The layers' chunk, or null while it is away. Asking the level for it, or for a block in it, would keep it loaded. */
         LevelChunk layersChunk() {
-            return level.getChunkAt(cell);
+            ChunkPos chunk = new ChunkPos(cell);
+            return level.getChunkSource().getChunkNow(chunk.x, chunk.z);
         }
 
         boolean settled() {
-            return level.isLoaded(cell)
-                    && level.getBlockState(cell) == flat(LayeredSlopesMod.LAYERED_DIRT.get(), Anchor.FLOOR, LAYERS);
+            LevelChunk chunk = layersChunk();
+            return chunk != null && chunk.getBlockState(cell) == flat(LayeredSlopesMod.LAYERED_DIRT.get(), Anchor.FLOOR, LAYERS);
         }
 
         /** Whether scheduled ticks run in the layers' chunk. */
@@ -469,8 +471,8 @@ public final class LayeredSideGameTests {
 
         /**
          * Waits for something the game does with chunks on other threads. The test server runs its ticks as
-         * fast as it can, over a thousand in the time one chunk may take, so counting them says nothing about
-         * such work. While it isn't done, ticks here take as long as on a real server.
+         * fast as it can: a chunk that takes half a second may take five ticks or over a thousand, so counting
+         * them says nothing about such work. While it isn't done, ticks here take as long as on a real server.
          */
         void waitForChunks(GameTestHelper helper, GameTestSequence sequence, BooleanSupplier done, String what) {
             sequence.thenWaitUntil(() -> {
@@ -517,9 +519,9 @@ public final class LayeredSideGameTests {
 
         /** What a failure needs to tell a slow chunk from a lost check. */
         private String describe() {
-            boolean loaded = level.isLoaded(cell);
-            return "layers' chunk loaded=" + loaded + " ticking=" + ticks() + ", wall's chunk loaded=" + level.isLoaded(wall)
-                    + ", check scheduled=" + willLookAgain() + ", block=" + (loaded ? level.getBlockState(cell) : "away");
+            LevelChunk chunk = layersChunk();
+            return "layers' chunk loaded=" + level.isLoaded(cell) + " ticking=" + ticks() + ", wall's chunk loaded=" + level.isLoaded(wall)
+                    + ", check scheduled=" + willLookAgain() + ", block=" + (chunk == null ? "away" : chunk.getBlockState(cell));
         }
     }
 
@@ -576,7 +578,8 @@ public final class LayeredSideGameTests {
         sequence.thenExecute(() -> before.set(seam.layersChunk()));
         seam.goAway(helper, sequence);
         seam.comeBackAndSettle(helper, sequence);
-        sequence.thenExecute(() -> helper.assertTrue(seam.layersChunk() != before.get(), "control: the chunk never unloaded"));
+        sequence.thenExecute(() -> helper.assertTrue(before.get() != null && seam.layersChunk() != before.get(),
+                "control: the layers' chunk never unloaded"));
     }
 
     // ---- Fluids ----
